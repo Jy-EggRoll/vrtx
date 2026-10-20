@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -159,12 +160,40 @@ var (
 	logThreshold atomic.Value
 )
 
+// stdLogWriter 把依赖库经标准库 log 打印的内容转进本程序的日志体系。
+// windowsgui 构建的进程没有控制台，标准库 log 默认写 stderr，那里没有
+// 接收方，systray 初始化失败的原因就是这样丢掉的。
+type stdLogWriter struct{}
+
+// Write 去掉标准库 log 自动附加的换行与首尾空白后转发；空行直接丢弃，
+// 否则依赖库的一句空 Printf 就会在日志里留下一片无信息量的条目。
+func (stdLogWriter) Write(p []byte) (int, error) {
+	msg := strings.TrimSpace(string(p))
+	if msg != "" {
+		logError("[外部库] %s", msg)
+	}
+	// 始终报告全部写完：标准库 log 不检查返回值，但 io.Writer 的约定是
+	// 出错要返回错误，这里既已转投本程序日志，就不存在“写不进去”的语义。
+	return len(p), nil
+}
+
 // initLog 确定日志文件位置并准备落盘。必须在任何 logXxx 之前调用。
 // 定位顺序：%LOCALAPPDATA%（Windows 上即 os.UserCacheDir）→ exe 同目录。
 // 两者都不可用时只保留内存日志：日志不该成为新的故障来源。
 func initLog() {
 	// 配置还没读出来，先按默认级别过滤，加载配置后由 setLogLevel 覆盖
 	logThreshold.Store(defaultLogLevel)
+
+	// 放在最前面用 defer 安装，是为了让下面每一条提前 return 的路径
+	// （目录不可写、拿不到 exe 路径）也已经接好标准库 log：那些路径恰恰
+	// 是日志最不可靠的时候，而 windowsgui 构建下 stderr 没有接收方，
+	// 依赖库初始化失败的原因只会消失在那里面。
+	defer func() {
+		log.SetOutput(stdLogWriter{})
+		// 标准库默认会在每条前缀日期时间，而本程序写日志时自带时间戳，
+		// 前缀留着只会让同一行出现两份时间
+		log.SetFlags(0)
+	}()
 
 	dir, err := os.UserCacheDir()
 	if err != nil || dir == "" {
