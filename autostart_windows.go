@@ -108,11 +108,12 @@ $user = "$env:USERDOMAIN\$env:USERNAME"
 # 动作：就是当前这个可执行文件，不带参数
 $action = New-ScheduledTaskAction -Execute $exe
 
-# 触发器：当前用户登录时启动，延迟 3 秒（PT03S）。这个延迟与 TrafficMonitor 的实现对齐，
-# 不再沿用原来 schtasks 的 /DELAY 0000:10。New-ScheduledTaskTrigger 本身没有延迟参数，
-# 只能在返回的触发器对象上写 Delay 属性
+# 触发器：当前用户登录时启动，延迟 10 秒（PT10S）。登录后的最初几秒系统资源紧张，
+# 托盘库可能在这个窗口里建不出菜单而静默失败：它只往标准库 log 写一行就返回，
+# 既不置初始化完成标记，也不重试。留 10 秒让这段紧张期过去，失败概率会低很多。
+# New-ScheduledTaskTrigger 本身没有延迟参数，只能在返回的触发器对象上写 Delay 属性
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
-$trigger.Delay = 'PT03S'
+$trigger.Delay = 'PT10S'
 
 # 主体：当前用户。LogonType Interactive 表示复用已登录会话的交互式令牌，因此不需要密码；
 # RunLevel Highest 对应原来的 /RL HIGHEST
