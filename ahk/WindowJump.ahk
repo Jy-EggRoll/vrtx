@@ -888,3 +888,14 @@ lastCtrlPressTime := 0
     global ctrlIsPressed
     ctrlIsPressed := false
 }
+
+; Ctrl+Alt+Win+V 唤起：与 Ctrl 双击共用同一个入口，浮层已显示时重新刷新并聚焦
+#^!v:: {
+    global lastCtrlPressTime
+    ; 组合键里含 Ctrl，~Ctrl 已把它记成一次单击；不清掉的话，松开后 250ms 内
+    ; 再按一次 Ctrl 会被判成双击而重复唤起
+    ; 残留：250ms 内先单按过 Ctrl 再按组合键时，~Ctrl 会先唤起一次，这里再唤起，
+    ; 表现为多刷新一次，WindowJump 不做开关处理，结果仍然正确
+    lastCtrlPressTime := 0
+    WindowJump()
+}
