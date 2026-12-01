@@ -21,11 +21,11 @@ WindowJumpBookmarkLabel := "【书签】"
 VRTX_BASE := A_Temp "\VRTX"
 WindowJumpPrevActiveHwnd := 0
 
-; 图标缓存放在文件级而不是函数 static：EditBox 的 Change 回调是个闭包，它需要把缓存引用交给搜索函数，而“闭包对外层函数的 static 取引用”这一组合官方文档没有正面描述（Functions.htm 只说嵌套函数可以引用外层的局部与 static 变量），提升为全局后各处按名引用，不再依赖解释器对这一组合的处理方式。
+; 图标缓存放在文件级而不是函数 static：EditBox 的 Change 回调是一个闭包，它需要把缓存引用交给搜索函数，而“闭包对外层函数的 static 取引用”这一组合官方文档没有正面描述（Functions.htm 只说嵌套函数可以引用外层的局部与 static 变量），提升为全局后各处按名引用，不再依赖解释器对这一组合的处理方式。
 iconCache := Map()
 shortcutCache := Map()
 
-; AHK 侧的异常日志与 Go 侧的 vrtx.log 放在同一目录，便于对照时间线；用独立文件名是因为两个进程各自持有句柄，写同一个文件会互相干扰。目录从环境变量取：AHK 只有 A_AppData，它指向 Roaming，没有对应的 LOCALAPPDATA 内建变量，而 Go 侧的 os.UserCacheDir() 用的正是后者。环境变量缺失时退回临时目录，避免把日志写到当前盘根目录。
+; AHK 侧的异常日志与 Go 侧的 vrtx.log 放在同一目录，便于对照时间线；用独立文件名是因为两个进程各自持有句柄，写同一个文件会互相干扰。目录从环境变量读取：AHK 只有 A_AppData，它指向 Roaming，没有对应的 LOCALAPPDATA 内建变量，而 Go 侧的 os.UserCacheDir() 使用的正是后者。环境变量缺失时回退到临时目录，避免把日志写到当前盘根目录。
 VRTX_LOG_DIR := EnvGet("LOCALAPPDATA")
 if (VRTX_LOG_DIR = "")
     VRTX_LOG_DIR := A_Temp
@@ -43,7 +43,7 @@ ScoreCfg := {
     CatWeight: Map("Shortcuts", 500, "Bookmarks", 0),
 }
 
-; 启动标记：与 Go 侧的启动、退出标记配对，用来确认 AHK 是否曾正常运行
+; 与 Go 侧的启动、退出标记配对，缺少其中一条就说明进程是被外部终止的
 LogInfo("WindowJump.ahk 已启动", WindowJumpLogFile)
 
 UpdateTheme()
@@ -113,7 +113,7 @@ SearchWindows(query) {
     return results
 }
 
-; 搜索 VRTX 指定类别。adminOnly = false（默认）：只返回普通软件；adminOnly = true：只返回管理员软件
+; 按指定类别搜索 VRTX 条目。adminOnly 为 false（默认）时只返回普通软件，为 true 时只返回管理员软件
 SearchVRTXCategory(query, category, label, adminOnly := false) {
     global VRTX_BASE
     results := []
@@ -159,9 +159,9 @@ SearchVRTXCategory(query, category, label, adminOnly := false) {
     return results
 }
 
-; 浮层跟随鼠标所在显示器，并按该屏的缩放比例渲染。AutoHotkey v2.0 对这两件事都没有现成做法：Gui.Show("Center") 取的是主显示器的工作区，固定写在源码里；解释器的清单是 System DPI Aware，窗口移到别的缩放比例上会被 Windows 按位图拉伸，文字就会模糊。随包分发的 vrtxahk.exe 不能改，所以位置、尺寸、字体与图标都只能自己算。
+; 浮层跟随鼠标所在显示器，并按该屏的缩放比例渲染。AutoHotkey v2.0 对这两点都没有现成做法：Gui.Show("Center") 取得的是主显示器的工作区，固定写在源码里；解释器的清单是 System DPI Aware，窗口移动到别的缩放比例上会被 Windows 按位图拉伸，文字就会模糊。随包分发的 vrtxahk.exe 无法修改，所以位置、尺寸、字体与图标都只能自行计算。
 ;
-; 下面这个函数把当前线程临时提到 per-monitor（-3），消除位图拉伸与坐标换算，返回先前的上下文供还原。不用 -4 是因为它会连带缩放非客户区，而 v2.0 的 Gui 不响应 WM_DPICHANGED；浮层无边框、每次唤出都重新定位，用 -3 已经够。
+; 下面这个函数把当前线程临时提升到 per-monitor（-3），消除位图拉伸与坐标换算，返回先前的上下文供还原。不采用 -4 是因为它会连带缩放非客户区，而 v2.0 的 Gui 不响应 WM_DPICHANGED；浮层无边框、每次调出都重新定位，用 -3 已经足够。
 SetPerMonitorContext() {
     static unavailable := false
     if (unavailable)
@@ -169,7 +169,7 @@ SetPerMonitorContext() {
     try {
         return DllCall("SetThreadDpiAwarenessContext", "ptr", -3, "ptr")
     } catch {
-        ; Windows 10 1607 之前没有这个导出：退回原样，浮层仍跟随显示器，只是文字会模糊
+        ; Windows 10 1607 之前没有这个导出：回退到原样，浮层仍跟随显示器，只是文字会模糊
         unavailable := true
         return 0
     }
@@ -180,22 +180,21 @@ RestoreDpiContext(prev) {
         DllCall("SetThreadDpiAwarenessContext", "ptr", prev, "ptr")
 }
 
-; 取目标显示器的工作区与缩放比例，算好浮层的尺寸、坐标与字号。调用前必须已经在 per-monitor 上下文里，返回的坐标才是该屏的物理像素（见 WindowJump）。
+; 调用前必须已经在 per-monitor 上下文里，返回的坐标才是该屏的物理像素（见 WindowJump）。
 GetOverlayLayout() {
-    ; 96 DPI 下的设计尺寸，实际尺寸按目标屏缩放比例放大
+    ; 96 DPI 下的设计尺寸，实际尺寸按目标屏的缩放比例换算
     static DESIGN_W := 600
     static DESIGN_H := 450
     static DESIGN_FONT := 12
-    ; 圆角半径，与上面几项一样按目标屏缩放
     static DESIGN_RADIUS := 20
     ; 图标是字号像素高的多少倍，稍大于 1 才不会显得比文字小
     static ICON_FONT_RATIO := 1.15
 
-    ; MouseGetPos 默认给的是相对活动窗口的坐标，这里要屏幕坐标
+    ; MouseGetPos 默认返回的是相对活动窗口的坐标，这里需要屏幕坐标
     CoordMode "Mouse", "Screen"
     MouseGetPos &mx, &my
 
-    ; 鼠标所在的显示器；鼠标落在显示器之间的空隙时退回主屏
+    ; 鼠标位于显示器之间的空隙时回退到主屏
     monitor := 0
     Loop MonitorGetCount() {
         MonitorGet A_Index, &left, &top, &right, &bottom
@@ -211,19 +210,19 @@ GetOverlayLayout() {
     MonitorGetWorkArea monitor, &workLeft, &workTop, &workRight, &workBottom
 
     dpi := ProbeMonitorDpi(workLeft, workTop)
-    ; 缩放既要跟显示器 DPI，也要受屏幕尺寸约束：竖屏或小屏配高缩放时，只按 DPI 放大可能让浮层超出屏幕边缘。取三者最小值即可兼顾。
+    ; 缩放既要跟随显示器 DPI，也要受屏幕尺寸约束：竖屏或小屏搭配高缩放时，只按 DPI 放大可能让浮层超出屏幕边缘。取三者最小值即可兼顾。
     scale := Min(dpi / 96, (workRight - workLeft) / DESIGN_W, (workBottom - workTop) / DESIGN_H)
     width := Round(DESIGN_W * scale)
     height := Round(DESIGN_H * scale)
     overlayX := workLeft + (workRight - workLeft - width) // 2
     overlayY := workTop + (workBottom - workTop - height) // 2
 
-    ; 多显示器出问题时先看这一行：选了哪块屏、按什么缩放、落在哪个坐标。它只用于排查，写失败不该影响唤出（LoggerLib 内部不吞异常）。
+    ; 日志只用于排查，写入失败不应中断调出；LoggerLib 内部不捕获异常，所以这里显式 try
     try LogInfo("浮层定位 显示器" . monitor . " DPI" . dpi . " 缩放" . scale . " 位置" . overlayX . "," . overlayY, WindowJumpLogFile)
 
     ; 12pt 在 96 DPI 下是 16 像素高，按 scale 缩放后反推点数（见 GetFontPixelsPerPoint）
     fontSize := Round(DESIGN_FONT * 96 * scale / GetFontPixelsPerPoint())
-    ; 图标按字号像素高的固定倍数算，不必去试行高
+    ; 图标按字号像素高的固定倍数计算，不必反复推算行高
     iconSize := Round(DESIGN_FONT * 96 / 72 * scale * ICON_FONT_RATIO)
 
     return {
@@ -239,23 +238,14 @@ GetOverlayLayout() {
     }
 }
 
-; 显示浮层，并让区域贴合窗口的真实大小。AHK v2 不处理 WM_DPICHANGED，跨屏后窗口尺寸可能与本轮布局不同，而区域外不绘制、会露出背后的窗口，两者不一致就缺一块。
+; 显示浮层，并按真实客户区设置圆角区域。AHK v2 不处理 WM_DPICHANGED，窗口跨屏后尺寸可能与本轮布局不同，而区域外不绘制、会露出背后的窗口，只按计划值设置就会缺少一块。
 ShowOverlay(guiObj, layout) {
-    ; 先设一次，避免窗口出现时显示成方角
-    WinSetRegion("0-0 w" . layout.width . " h" . layout.height . " r" . layout.radius . "-" . layout.radius, guiObj.Hwnd)
     guiObj.Show("x" . layout.x . " y" . layout.y . " w" . layout.width . " h" . layout.height)
-
-    ; 只有客户区宽高与 layout 同口径；留 2 像素余量，避免跨 DPI 的取整差异引发无谓重绘
     guiObj.GetClientPos(, , &cw, &ch)
-    if (Abs(cw - layout.width) > 2 || Abs(ch - layout.height) > 2) {
-        guiObj.Show("x" . layout.x . " y" . layout.y . " w" . layout.width . " h" . layout.height)
-        guiObj.GetClientPos(, , &cw, &ch)
-    }
-
     WinSetRegion("0-0 w" . cw . " h" . ch . " r" . layout.radius . "-" . layout.radius, guiObj.Hwnd)
 }
 
-; 目标显示器的有效 DPI。现成的取法都不牢靠：GetDpiForMonitor 随调用进程的 DPI 感知变化，本进程是 System DPI Aware，在副屏上只能拿到主屏的值；GetDpiForWindow 对别人的窗口会返回它创建时的 DPI，同样可能过期。所以在目标屏上放一个自己的窗口，再读取它的 DPI。
+; 现成的获取方式都不牢靠：GetDpiForMonitor 随调用进程的 DPI 感知变化，本进程是 System DPI Aware，在副屏上只能取得主屏的值；GetDpiForWindow 对别人的窗口会返回它创建时的 DPI，同样可能过期。所以在目标屏上放置一个自己的窗口，再读取它的 DPI。
 ProbeMonitorDpi(workLeft, workTop) {
     probe := 0
     try {
@@ -274,7 +264,7 @@ ProbeMonitorDpi(workLeft, workTop) {
     return A_ScreenDPI
 }
 
-; SetFont 把点数换算成像素高度时，取的是屏幕设备上下文报出的 LOGPIXELSY，这个值与浮层所在显示器的 DPI 未必相等，也不受 Gui 的 DPIScale 开关影响。所以按同样的方式量一次，再反推能让字体落在目标像素高度上的点数。
+; SetFont 把点数换算成像素高度时，取得的是屏幕设备上下文返回的 LOGPIXELSY，这个值与浮层所在显示器的 DPI 未必相等，也不受 Gui 的 DPIScale 开关影响。所以按同样的方式量一次，再反推能让字体落在目标像素高度上的点数。
 GetFontPixelsPerPoint() {
     hdc := DllCall("GetDC", "ptr", 0, "ptr")
     pixelsPerPoint := DllCall("GetDeviceCaps", "ptr", hdc, "int", 90)   ; 90 = LOGPIXELSY
@@ -282,7 +272,7 @@ GetFontPixelsPerPoint() {
     return pixelsPerPoint > 0 ? pixelsPerPoint : 96
 }
 
-; 按目标尺寸创建图标列表，让图标随字体一起缩放。IL_Create 只能选系统的小图标或大图标两种规格（它在源码里把"任意尺寸"留给了未来的参数），所以直接用 ImageList_Create：IL_Add 与 SetImageList 接受的都是 HIMAGELIST 句柄，自建的同样能用；而且 IL_Add 会先读列表的实际尺寸再按该尺寸加载图标，所以放大之后依然是清晰的。
+; IL_Create 只能选系统的小图标或大图标两种规格（它在源码里把"任意尺寸"留给了未来的参数），所以直接用 ImageList_Create：IL_Add 与 SetImageList 接受的都是 HIMAGELIST 句柄，自建的同样可用；而且 IL_Add 会先读取列表的实际尺寸再按该尺寸加载图标，所以放大之后依然是清晰的。
 CreateIconList(iconSize) {
     static ILC_MASK := 0x1
     static ILC_COLOR32 := 0x20
@@ -314,7 +304,7 @@ WindowJump(pinyinPartialMatch := "") {
         LogError(e, WindowJumpLogFile)
     }
 
-    ; 浮层的坐标、尺寸与字体都按目标屏计算，全程必须在 per-monitor 上下文里做；finally 把线程还原，避免这套上下文泄漏到后续热键线程、改变其它调用的坐标语义。
+    ; 浮层的坐标、尺寸与字体都按目标屏计算，全程必须在 per-monitor 上下文里完成；finally 把线程还原，避免这套上下文泄漏到后续热键线程、改变其它调用的坐标语义。
     prevCtx := SetPerMonitorContext()
     try {
         layout := GetOverlayLayout()
@@ -326,7 +316,7 @@ WindowJump(pinyinPartialMatch := "") {
         if (MyGui) {
             themeChanged := (lastTheme != "" && lastTheme != currentTheme)
             accentChanged := (lastAccent != "" && lastAccent != currentAccent)
-            ; 缩放比例变了必须重建：控件尺寸与字体在创建时就已固化，事后改 DPIScale 或重设字体都不会重排既有控件（官方文档明确说明这一点）。
+            ; 缩放比例改变后必须重建：控件尺寸与字体在创建时就已固化，事后修改 DPIScale 或重设字体都不会重排既有控件（官方文档明确说明这一点）。
             scaleChanged := (lastScale != layout.scale)
 
             if (themeChanged || accentChanged || scaleChanged) {
@@ -339,7 +329,7 @@ WindowJump(pinyinPartialMatch := "") {
         }
         lastTheme := currentTheme
         lastAccent := currentAccent
-        ; 在重建判断之后更新，否则重建完仍留着旧值，下次唤出会再重建一次
+        ; 在重建判断之后更新，否则重建完仍保留旧值，下次调出会再重建一次
         lastScale := layout.scale
 
         if (MyGui) {
@@ -372,7 +362,7 @@ WindowJump(pinyinPartialMatch := "") {
         ResultList := MyGui.Add("ListView", "x" . px(20) . " y" . px(95) . " w" . px(560) . " r14 -Multi -Hdr -E0x200 vResultList +LV0x140 Background" .
             ListViewBg . " c" . FontColor, ["Display", "HWND", "IsShortcut", "IsAdmin"])
 
-        ; 显式指定 small：图标尺寸大于系统小图标时，不指定类型会被当成大图标列表，而 report 视图只认 small，图标就显示不出来
+        ; 显式指定 small：图标尺寸大于系统小图标时，不指定类型会被当成大图标列表，而 report 视图只接受 small，图标就无法显示
         ResultList.SetImageList(hIL, 1)
         ResultList.ModifyCol(1, px(540))
         ResultList.ModifyCol(2, 0)
@@ -391,7 +381,7 @@ WindowJump(pinyinPartialMatch := "") {
         Hotkey("Enter", (*) => HandleEnter(MyGui), "On")
         Hotkey("Delete", (*) => CloseSelectedWindow(MyGui["ResultList"]), "On")
 
-        ; 定时器要先停掉旧的再设置新的：直接 SetTimer 一个新回调对象，AHK 会把它当成另一个定时器，旧的那个仍在运行，于是一次重建就会多出一个。
+        ; 定时器要先停止旧的再设置新的：直接 SetTimer 一个新回调对象，AHK 会把它当成另一个定时器，旧的那个仍在运行，于是一次重建就会多出一个。
         if (focusCheck)
             SetTimer(focusCheck, 0)
         focusCheck := () => CheckWinFocus(MyGui)
@@ -472,7 +462,7 @@ UpdateSearch(EditObj, LV, hIL) {
     results := []
     if (mode = "window") {
         results := SearchWindows(searchQuery)
-        ; 窗口搜索无结果时，自动进入启动器模式搜索软件+书签（不含管理员）
+        ; 窗口搜索无结果时，自动进入启动器模式搜索软件与书签（不含管理员软件）
         if (results.Length = 0 && vrtxAvailable) {
             softwareResults := SearchVRTXCategory(searchQuery, "Shortcuts", WindowJumpShortcutLabel, false)
             bookmarkResults := SearchVRTXCategory(searchQuery, "Bookmarks", WindowJumpBookmarkLabel, false)
@@ -637,7 +627,7 @@ GetExeIconIndex(filePath, hIL) {
             0x100) {
             hIcon := NumGet(fileinfo, 0, "Ptr")
             if hIcon {
-                ; SHGetFileInfo 返回的图标要由调用方释放，否则每取一个图标就会泄漏一个
+                ; SHGetFileInfo 返回的图标要由调用方释放，否则每获取一个图标就会泄漏一个
                 idx := IL_Add(hIL, "HICON:" . hIcon)
                 DllCall("DestroyIcon", "ptr", hIcon)
                 return idx
@@ -703,7 +693,7 @@ FuzzyScore(query, target) {
     if (matchedTokens < tokens.Length) {
         return 0
     }
-    ; target 越短加分越高（精确匹配 > 模糊匹配）。分母至少取 1：扫描 VRTX 目录时可能遇到空名条目，除零会直接抛错
+    ; target 越短加分越高（精确匹配 > 模糊匹配）。分母至少取 1：扫描 VRTX 目录时可能遇到空名条目，除以零会直接抛错
     totalScore += Round(StrLen(query) / Max(StrLen(target), 1) * ScoreCfg.TargetLenFactor)
     return totalScore
 }
@@ -780,7 +770,7 @@ AdminRun(Target) {
     try {
         DllCall("Shell32\ShellExecuteW", "Ptr", 0, "Str", "runas", "Str", Target, "Ptr", 0, "Ptr", 0, "Int", 1)
     } catch as e {
-        ; LogError 期望的是 Error 对象，直接传字符串会让它在读取 .Message 等属性时再次抛错。把上下文写进 Extra，仍然按错误对象记录
+        ; LogError 期望的是 Error 对象，直接传入字符串会让它在读取 .Message 等属性时再次抛错。把上下文写入 Extra，仍然按错误对象记录
         e.Extra := "RunAsAdmin 失败"
         LogError(e, WindowJumpLogFile)
     }
@@ -870,7 +860,7 @@ lastCtrlPressTime := 0
 ; Ctrl+Alt+Win+V 唤起：与 Ctrl 双击共用同一个入口，浮层已显示时重新刷新并聚焦
 #^!v:: {
     global lastCtrlPressTime
-    ; 组合键里含 Ctrl，~Ctrl 已把它记录为一次单击；若不清除，松开后 250ms 内再按一次 Ctrl 会被判成双击而重复唤起。已知残留行为：250ms 内先单按过 Ctrl 再按组合键时，~Ctrl 会先唤起一次，这里再唤起，表现为多刷新一次，WindowJump 不做开关处理，结果仍然正确
+    ; 组合键里含 Ctrl，~Ctrl 已把它记录为一次单击；若不清除，松开后 250ms 内再按一次 Ctrl 会被判定为双击而重复唤起。已知残留行为：250ms 内先单独按下过 Ctrl 再按组合键时，~Ctrl 会先唤起一次，这里再唤起，表现为额外刷新一次，WindowJump 不做开关处理，结果仍然正确
     lastCtrlPressTime := 0
     WindowJump()
 }
