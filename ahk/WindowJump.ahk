@@ -16,8 +16,8 @@ if A_Args.Length >= 1 {
 #Include ./PinYinLib/IbPinyin.ahk
 
 WindowJumpPinyinPartialMatch := true
-WindowJumpShortcutLabel := "【软件】"
-WindowJumpBookmarkLabel := "【书签】"
+WindowJumpShortcutLabel := "[软件]"
+WindowJumpBookmarkLabel := "[书签]"
 VRTX_BASE := A_Temp "\VRTX"
 WindowJumpPrevActiveHwnd := 0
 
@@ -90,14 +90,15 @@ SearchWindows(query) {
                 continue
             process := WinGetProcessName(hwnd)
             title := WinGetTitle(hwnd)
-            fullText := StrLower("[" . process . "] " . title)
+            desktopName := VD.getNameFromDesktopNum(desktopNum)
+            fullText := StrLower("[" . process . "] " . title . " " . desktopName)
             if (query == "") {
                 score := 1
             } else {
                 score := FuzzyScore(searchLower, fullText)
             }
             if (score > 0) {
-                desktopInfo := " [桌面" . desktopNum . "]"
+                desktopInfo := " [" . desktopName . "]"
                 results.Push({
                     score: score,
                     text: desktopInfo . " [" . process . "] " . title,
@@ -138,7 +139,7 @@ SearchVRTXCategory(query, category, label, adminOnly := false) {
             if (adminOnly) {
                 results.Push({
                     score: score,
-                    text: "【管理员】" . label . " " . name,
+                    text: "[管理员]" . label . " " . name,
                     hwnd: fullPath,
                     isShortcut: true,
                     isAdmin: true,
@@ -353,7 +354,7 @@ WindowJump(pinyinPartialMatch := "") {
         MyGui.BackColor := BgColor
         MyGui.SetFont("s" . layout.font . " c" . FontColor, "微软雅黑")
 
-        MyGui.Add("Text", "x" . px(25) . " y" . px(15) . " h" . px(30) . " c" . AccentColor, "快速跳转 | Del 关闭窗口 | s 软件 | b 书签 | as 管理员")
+        MyGui.Add("Text", "x" . px(25) . " y" . px(15) . " h" . px(30) . " c" . AccentColor, "快速跳转 | Del 关闭窗口 | s 打开软件 | b 书签 | as 管理员")
 
         EditBox := MyGui.Add("Edit", "x" . px(20) . " y" . px(45) . " w" . px(560) . " h" . px(22) . " vSearchInput -E0x200 Background" . ListViewBg)
 
@@ -558,7 +559,7 @@ RefreshAllWindows(LV, hIL, iconCache) {
                 if (desktopNum < 1) {
                     continue
                 }
-                desktopInfo := " [桌面" . desktopNum . "]"
+                desktopInfo := " [" . VD.getNameFromDesktopNum(desktopNum) . "]"
                 title := WinGetTitle(hwnd)
                 process := WinGetProcessName(hwnd)
                 iconIdx := GetIconIndexByProcess(process, hIL, iconCache)
