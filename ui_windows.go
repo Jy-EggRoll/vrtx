@@ -432,7 +432,16 @@ func configSwitchRow(
 	}
 }
 
-func logsPage(cx *core.Scope, _ *core.Scope, state *appState) core.Node {
+func formatLogEntries(entries []logEntry) string {
+	lines := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		lines = append(lines, fmt.Sprintf("%s  %s  %s",
+			strings.ToUpper(string(entry.Level)), entry.Time.Format("2006-01-02 15:04:05"), entry.Msg))
+	}
+	return strings.Join(lines, "\r\n")
+}
+
+func logsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 	colors := ui.ColorsOf(cx)
 	return core.View{
 		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Gap: 10},
@@ -444,6 +453,22 @@ func logsPage(cx *core.Scope, _ *core.Scope, state *appState) core.Node {
 						Content:   "实时运行日志",
 						Style:     core.Style{FlexGrow: 1, FontSize: 15, FontWeight: ui.Semibold},
 						StyleFunc: ui.Colored(colors.Text),
+					},
+					ui.Button{
+						Text:    "复制日志",
+						Variant: ui.ButtonSecondary,
+						Disabled: func() bool {
+							return len(state.logs.Get()) == 0
+						},
+						OnPress: func() {
+							entries := state.logs.Get()
+							if len(entries) == 0 {
+								state.status.Set("当前没有可复制的日志")
+								return
+							}
+							app.SetClipboard(formatLogEntries(entries))
+							state.status.Set("已复制当前日志")
+						},
 					},
 					ui.Button{
 						Text:    "打开日志目录",
