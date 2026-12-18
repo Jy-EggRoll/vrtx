@@ -361,17 +361,15 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 						},
 					},
 					ui.FormRow{
-						Title:  "浏览器扩展",
+						Title:  "复制浏览器扩展目录",
 						Detail: state.extensionDir,
 						OnPress: func() {
 							if state.extensionDir == "" {
 								state.status.Set("未找到随应用分发的浏览器扩展目录")
 								return
 							}
-							if err := openLocalPath(state.extensionDir); err != nil {
-								logError("打开浏览器扩展目录失败：%v", err)
-								state.status.Set("无法打开浏览器扩展目录")
-							}
+							state.app.SetClipboard(state.extensionDir)
+							state.status.Set("已复制浏览器扩展目录")
 						},
 					},
 					ui.FormRow{

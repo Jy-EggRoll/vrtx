@@ -67,7 +67,7 @@ irm https://github.com/Jy-EggRoll/vrtx/releases/latest/download/install.ps1 | ie
 1. 运行 NSGo 安装包或解压便携包并启动 `VRTX.exe`，托盘区出现图标
 2. 右键托盘图标 →「打开设置」，按需勾选提取类别
 3. 右键托盘图标 →「查看日志」查看实时日志；输出目录中的快捷方式即刻可用
-4. 如需标签页搜索，在设置页打开随应用分发的 Chrome 扩展目录，并在 Chrome 开发者模式中加载已解压扩展
+4. 如需标签页搜索，在设置页复制随应用分发的 Chrome 扩展目录，并在 Chrome 开发者模式中加载已解压扩展
 
 **使用 WindowJump 快速跳转**（推荐）：
 
@@ -201,7 +201,7 @@ VRTX 的设计初衷就是做 Everything 的**弹药库**，但是随着不断�
 - 日志级别（`trace` / `debug` / `info` / `warn` / `error`，默认 `info`）
 - 开机自动启动开关
 - 「立即清理并重建」按钮
-- 打开随包分发的 Chrome 扩展目录
+- 复制随包分发的 Chrome 扩展目录
 
 ### 配置文件 `vrtx.json`
 

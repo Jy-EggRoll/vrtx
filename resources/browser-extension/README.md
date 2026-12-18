@@ -6,7 +6,7 @@ WindowJump 默认在搜索结果中同时显示标签页；输入 `t ` 前缀或
 
 ## 安装
 
-VRTX 每次启动时都会幂等注册同目录的本地桥接程序，并同时写入 Edge 和 Chrome 的当前用户注册项。在 Edge 打开 `edge://extensions`，或在 Chrome 打开 `chrome://extensions`，启用“开发者模式”，选择“加载已解压的扩展程序”，然后选择 VRTX 目录中的 `browser-extension` 文件夹；也可以从 VRTX 设置页的“浏览器扩展”直接打开该目录。
+VRTX 每次启动时都会幂等注册同目录的本地桥接程序，并同时写入 Edge 和 Chrome 的当前用户注册项。在 Edge 打开 `edge://extensions`，或在 Chrome 打开 `chrome://extensions`，启用“开发者模式”，选择“加载已解压的扩展程序”，然后选择 VRTX 目录中的 `browser-extension` 文件夹；也可以从 VRTX 设置页的“复制浏览器扩展目录”将该路径复制到剪贴板。
 
 桥接程序也可以单独管理：
 
