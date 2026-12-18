@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"vrtx/internal/fileutil"
 )
 
 // powershell 封装 PowerShell 调用，固定 -NoProfile -NonInteractive -ExecutionPolicy Bypass 参数
@@ -297,7 +299,7 @@ func getAvailableDrives() []string {
 }
 
 // copyLnkFiles 递归遍历 srcDir，将 .lnk 文件扁平复制到 dstDir（不保留子目录结构）。
-// 用 getUniquePath 处理同名冲突。返回成功复制的文件数。
+// 用 fileutil.UniquePath 处理同名冲突。返回成功复制的文件数。
 func copyLnkFiles(srcDir, dstDir string) int {
 	copied := 0
 	filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, err error) error {
@@ -311,8 +313,11 @@ func copyLnkFiles(srcDir, dstDir string) int {
 			return nil
 		}
 
-		dst := filepath.Join(dstDir, d.Name())
-		dst = getUniquePath(dst)
+		dst, err := fileutil.UniquePath(filepath.Join(dstDir, d.Name()))
+		if err != nil {
+			logWarn("检查快捷方式目标失败: %v", err)
+			return nil
+		}
 
 		data, err := os.ReadFile(path)
 		if err != nil {

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"vrtx/internal/fileutil"
 )
 
 // BookmarkNode 对应 Chrome/Edge 书签 JSON 中的递归节点结构。
@@ -155,8 +157,12 @@ func createURLFile(bookmarkDir string, bm BookmarkInfo) {
 
 	filename = sanitizeFileName(filename)
 
-	path := filepath.Join(bookmarkDir, filename)
-	path = getUniquePath(path)
+	path, err := fileutil.UniquePath(filepath.Join(bookmarkDir, filename))
+	if err != nil {
+		logWarn("生成书签文件失败: %v", err)
+		return
+	}
+	filename = filepath.Base(path)
 
 	content := fmt.Sprintf("[InternetShortcut]\nURL=%s\n", bm.URL)
 	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
@@ -189,21 +195,4 @@ var invalidReplacer = strings.NewReplacer(
 func sanitizeFileName(name string) string {
 	name = invalidReplacer.Replace(name)
 	return strings.Trim(strings.TrimSpace(name), ".")
-}
-
-// getUniquePath 在路径已存在时追加 _1, _2, _3... 后缀以保持唯一性。
-// 假设磁盘空间足够且没有无限多的同名文件，理论上不会触发无限循环。
-func getUniquePath(path string) string {
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return path
-	}
-	dir := filepath.Dir(path)
-	ext := filepath.Ext(path)
-	name := strings.TrimSuffix(filepath.Base(path), ext)
-	for i := 1; ; i++ {
-		p := filepath.Join(dir, fmt.Sprintf("%s_%d%s", name, i, ext))
-		if _, err := os.Stat(p); os.IsNotExist(err) {
-			return p
-		}
-	}
 }

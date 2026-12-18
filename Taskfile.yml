@@ -61,7 +61,7 @@ tasks:
   test:
     desc: 运行可在当前主机执行的测试，并交叉编译 Windows 测试程序
     cmds:
-      - go test ./cmd/vrtx-bridge -count=1
+      - go test ./internal/... ./cmd/vrtx-bridge -count=1
       - mkdir -p build/test
       - GOOS=windows GOARCH=amd64 go test -c -o build/test/vrtx-bridge-windows-amd64.test.exe ./cmd/vrtx-bridge
       - GOOS=windows GOARCH=arm64 go test -c -o build/test/vrtx-bridge-windows-arm64.test.exe ./cmd/vrtx-bridge
