@@ -29,7 +29,7 @@ test("manifest keeps browser access limited to Chrome tab metadata", () => {
 
 test("extension and bridge protocol versions match", () => {
 	const source = readFileSync(
-		new URL("../../cmd/vrtx-bridge/protocol.go", import.meta.url),
+		new URL("../../../cmd/vrtx-bridge/protocol.go", import.meta.url),
 		"utf8",
 	)
 	const match = source.match(/protocolVersion\s*=\s*(\d+)/)

@@ -1,0 +1,34 @@
+name: VRTX
+id: dev.jyeggroll.vrtx
+version: 1.3.0
+build_number: 1
+
+icon:
+  windows: assets/icon.png
+
+build:
+  output: dist
+  targets: [windows_x64, windows_arm64]
+  installers: true
+
+release:
+  github: Jy-EggRoll/vrtx
+  tag_prefix: ""
+
+updates:
+  key: p7MkvHr92D4Nq6JvJ2gCiKQ/VjBB8YhJ15BVuspSTfs=
+  channel: direct
+  automatic: true
+  automatic_downloads: false
+  interval: 24h
+  legacy_appcasts: false
+
+commands:
+  - name: vrtx-bridge
+    package: ./cmd/vrtx-bridge
+
+windows:
+  publisher: EggRoll
+  installer_icon: assets/icon.png
+  uninstaller_icon: assets/icon.png
+  before_uninstall: [--cleanup-bridge]

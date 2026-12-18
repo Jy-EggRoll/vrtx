@@ -1,6 +1,7 @@
 *.exe
-*.syso
 build/
+dist/
+.nsgo/
 .task/
 
 !AutoHotkey64.exe

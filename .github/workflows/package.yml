@@ -1,213 +1,190 @@
-name: Package Development Release
+name: Build and Publish
 
 on:
-    pull_request: {}
-    push:
-        branches:
-            - "**" # 任意分支的普通提交都构建开发版工件，方便测试下载
-        tags:
-            - "[0-9]+.[0-9]+.[0-9]+.dev.[0-9]+" # 匹配 x.y.z.dev.n 格式的开发版本标签（额外创建预发布）
-    workflow_dispatch: # 支持手动运行
+  pull_request: {}
+  push:
+    branches:
+      - "**"
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+-dev.[0-9]+"
+  workflow_dispatch:
 
 permissions:
-    contents: write
+  contents: write
 
 jobs:
-    build:
-        name: Build portable packages
-        runs-on: ubuntu-latest
+  build:
+    name: Build Windows packages
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
 
-        outputs:
-            version: ${{ steps.get_version.outputs.version }}
-            buildtime: ${{ steps.get_build_time.outputs.buildtime }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-        steps:
-            - name: Checkout code
-              uses: actions/checkout@v4
-              with:
-                  fetch-depth: 0
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
 
-            - name: Setup Go
-              uses: actions/setup-go@v5
-              with:
-                  # 始终以 go.mod 为 Go 版本的唯一来源，避免工作流与项目配置漂移
-                  go-version-file: go.mod
+      - name: Setup Task
+        uses: go-task/setup-task@v2
+        with:
+          version: 3.x
 
-            - name: Setup Task
-              uses: go-task/setup-task@v2
-              with:
-                  version: 3.x
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
-            - name: Setup Node
-              uses: actions/setup-node@v4
-              with:
-                  node-version: 22
+      - name: Install resource generator
+        run: go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@latest
 
-            # goversioninfo 用于生成 Windows PE 资源（图标 + 版本号），本地由 mise 提供，CI 需显式安装
-            - name: Install goversioninfo
-              run: go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@latest
+      - name: Resolve version and channel
+        id: version
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            VERSION="$GITHUB_REF_NAME"
+          else
+            VERSION="0.0.0-dev.${GITHUB_RUN_NUMBER}"
+          fi
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            CHANNEL=direct
+            RELEASE=true
+          else
+            CHANNEL=none
+            RELEASE=false
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
 
-            - name: Get version info
-              id: get_version
-              run: |
-                  if [ "${{ github.ref_type }}" = "tag" ]; then
-                    # 开发版标签触发时，直接使用 tag 作为版本号
-                    VERSION=${GITHUB_REF#refs/tags/}
-                    echo "Tag triggered - using tag version: $VERSION"
-                  else
-                    # 普通分支提交：以最近的正式版本号为基底，叠加分支名与日期构成开发版号
-                    BASE=$(git describe --tags --abbrev=0 2>/dev/null || echo "0.0.0")
-                    SAFE_BRANCH="${GITHUB_REF_NAME//\//-}"
-                    VERSION="${BASE}.dev.${SAFE_BRANCH}$(date +%Y%m%d)"
-                    echo "Branch push - using dev version: $VERSION"
-                  fi
-                  echo "version=$VERSION" >> $GITHUB_OUTPUT
+      - name: Require update signing key
+        if: steps.version.outputs.release == 'true'
+        shell: bash
+        env:
+          NSGO_UPDATES_KEY: ${{ secrets.NSGO_UPDATES_KEY }}
+        run: |
+          if [ -z "$NSGO_UPDATES_KEY" ]; then
+            echo "正式发布需要仓库 Secret NSGO_UPDATES_KEY，用于签名安装器和更新清单。" >&2
+            exit 1
+          fi
 
-            - name: Get build time
-              id: get_build_time
-              run: |
-                  BUILDTIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-                  echo "buildtime=$BUILDTIME" >> $GITHUB_OUTPUT
+      - name: Prepare embedded release notes
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cat > release_notes.md <<EOF
+          VRTX $VERSION
 
-            # 发布构建必须先通过完整验证，失败时不会生成或上传产物
-            - name: Verify source
-              run: task verify
+          提交：$GITHUB_SHA
 
-            - name: Build and package all platforms
-              run: task package
-              env:
-                  VERSION: ${{ steps.get_version.outputs.version }}
-                  BUILDTIME: ${{ steps.get_build_time.outputs.buildtime }}
+          安装版可由 NSGo 自动检查并安装经签名验证的更新；多文件便携版仅提供手动下载。
+          EOF
 
-            - name: Upload portable packages
-              uses: actions/upload-artifact@v4
-              with:
-                  name: dist
-                  path: build/*.zip
-                  retention-days: 30
+      - name: Verify source
+        run: task verify
 
-    installer:
-        name: Build Windows installer
-        runs-on: windows-latest
-        needs: build
+      - name: Build packages
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          CHANNEL: ${{ steps.version.outputs.channel }}
+          RELEASE_NOTES: ${{ github.ref_type == 'tag' && 'release_notes.md' || '' }}
+          NSGO_UPDATES_KEY: ${{ secrets.NSGO_UPDATES_KEY }}
+        run: task package
 
-        steps:
-            - name: Checkout code
-              uses: actions/checkout@v4
+      - name: Verify signed update manifest
+        if: steps.version.outputs.release == 'true'
+        run: |
+          go tool nsgo publish preflight updates \
+            -target windows_x64,windows_arm64 \
+            -channel direct \
+            -installers \
+            -version "${{ steps.version.outputs.version }}" \
+            -build-number "${{ github.run_number }}"
 
-            - name: Download portable packages
-              uses: actions/download-artifact@v4
-              with:
-                  name: dist
-                  path: dist
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vrtx-dist
+          path: |
+            dist/releases/*
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 30
 
-            # zip 内为根级主程序、桥接程序、AHK 与浏览器扩展，解压即得安装器所需内容
-            - name: Unpack portable package
-              shell: pwsh
-              run: Expand-Archive -Path "dist/vrtx-windows-amd64.zip" -DestinationPath "stage"
+  release:
+    name: Publish GitHub release
+    runs-on: ubuntu-latest
+    needs: build
+    if: needs.build.outputs.release == 'true'
 
-            - name: Download Chinese language file
-              shell: pwsh
-              # 钉在 issrc 的具体 commit 上：该版本内容已验证适配 Inno Setup 6.x；
-              # 升级编译器时随手动 bump 此 SHA
-              run: Invoke-WebRequest `
-                  -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/d588bab7409ebf7e598b24ce91249d64e9c89562/Files/Languages/ChineseSimplified.isl" `
-                  -OutFile "packaging/ChineseSimplified.isl"
+    steps:
+      - name: Checkout tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-            - name: Install Inno Setup
-              shell: pwsh
-              run: choco install innosetup --no-progress -y
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: vrtx-dist
+          path: release
 
-            - name: Compile installer
-              shell: pwsh
-              run: |
-                  $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-                  & $iscc `
-                      "/DStage=$PWD/stage" `
-                      "/DAppVersion=${{ needs.build.outputs.version }}" `
-                      "/O$PWD/dist" `
-                      "packaging/vrtx-x64.iss"
+      - name: Generate release body
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          CUR="$VERSION"
+          PREV=$(git tag -l --sort=-version:refname | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^${CUR}$" | head -n1)
+          {
+            echo "# VRTX v$CUR"
+            echo ""
+            echo "- 版本：$CUR"
+            echo "- 提交：${{ github.sha }}"
+            if [ -n "$PREV" ]; then
+              echo "- 比较：[${PREV}...${CUR}](https://github.com/${{ github.repository }}/compare/${PREV}...${CUR})"
+            fi
+            echo ""
+            echo "## 下载"
+            echo ""
+            echo "| 类型 | 架构 | 文件 |"
+            echo "| --- | --- | --- |"
+            echo "| 安装版（支持签名自动更新） | x64 | [vrtx-${CUR}-windows-x64-setup.exe](https://github.com/${{ github.repository }}/releases/download/${CUR}/vrtx-${CUR}-windows-x64-setup.exe) |"
+            echo "| 安装版（支持签名自动更新） | ARM64 | [vrtx-${CUR}-windows-arm64-setup.exe](https://github.com/${{ github.repository }}/releases/download/${CUR}/vrtx-${CUR}-windows-arm64-setup.exe) |"
+            echo "| 便携版（手动更新） | x64 | [vrtx-windows-amd64.zip](https://github.com/${{ github.repository }}/releases/download/${CUR}/vrtx-windows-amd64.zip) |"
+            echo "| 便携版（手动更新） | ARM64 | [vrtx-windows-arm64.zip](https://github.com/${{ github.repository }}/releases/download/${CUR}/vrtx-windows-arm64.zip) |"
+            echo "| Chrome 扩展 | 通用 | [vrtx-browser-extension.zip](https://github.com/${{ github.repository }}/releases/download/${CUR}/vrtx-browser-extension.zip) |"
+            echo ""
+            echo "ARM64 安装包携带的 AutoHotkey 与拼音组件仍为 x64 版本，依赖 Windows 的 x64 转译层运行。"
+          } > release_body.md
 
-            - name: Upload installer
-              uses: actions/upload-artifact@v4
-              with:
-                  name: installer
-                  path: dist/vrtx-setup-*.exe
-                  retention-days: 30
-                  if-no-files-found: error
-
-    release:
-        name: Create release
-        runs-on: ubuntu-latest
-        needs: [build, installer]
-        if: github.ref_type == 'tag' # 仅标签触发时创建发布；分支推送只产出可下载工件
-
-        steps:
-            - name: Checkout code
-              uses: actions/checkout@v4
-              with:
-                  fetch-depth: 0
-
-            - name: Download portable packages
-              uses: actions/download-artifact@v4
-              with:
-                  name: dist
-                  path: release/dist
-
-            - name: Download installer
-              uses: actions/download-artifact@v4
-              with:
-                  name: installer
-                  path: release/setup
-
-            - name: Generate release notes
-              id: notes
-              env:
-                  VERSION: ${{ needs.build.outputs.version }}
-              run: |
-                  CUR="$VERSION"
-                  PREV=$(git tag -l --sort=-version:refname | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)
-                  {
-                    echo "# VRTX v$CUR (开发版)"
-                    echo ""
-                    echo "- **Version**: $CUR"
-                    echo "- **Build**: ${{ github.run_id }}"
-                    echo "- **Commit**: ${{ github.sha }}"
-                    echo ""
-                    echo "> 开发版本仅供测试，可能包含不稳定或实验性功能。"
-                    echo ""
-                    if [ -n "$PREV" ]; then
-                      echo "[Compare with $PREV](https://github.com/${{ github.repository }}/compare/$PREV...$CUR)"
-                    else
-                      echo "首次发布"
-                    fi
-                    echo ""
-                    echo "---"
-                    echo ""
-                    echo "## 下载"
-                    echo ""
-                    echo "| 类型 | 架构 | 下载 |"
-                    echo "|------|------|------|"
-                    echo "| 安装器 | x64 | [vrtx-setup-x64.exe](https://github.com/${{ github.repository }}/releases/download/$CUR/vrtx-setup-x64.exe) |"
-                    echo "| 便携版 | x64 | [vrtx-windows-amd64.zip](https://github.com/${{ github.repository }}/releases/download/$CUR/vrtx-windows-amd64.zip) |"
-                    echo "| 便携版 | ARM64 | [vrtx-windows-arm64.zip](https://github.com/${{ github.repository }}/releases/download/$CUR/vrtx-windows-arm64.zip) |"
-                    echo "| Chrome 扩展 | 通用 | [vrtx-browser-extension.zip](https://github.com/${{ github.repository }}/releases/download/$CUR/vrtx-browser-extension.zip) |"
-                    echo ""
-                    echo "## ARM64 说明"
-                    echo ""
-                    echo "ARM64 构建并非全组件原生适配：AutoHotkey 解释器与拼音库等仍为 x64 版本，依赖 Windows 的 x64 转译层运行，可能存在不稳定或未知的问题。ARM64 设备建议直接使用压缩包（便携）版本。"
-                  } > release_notes.md
-
-            - name: Create development release
-              uses: softprops/action-gh-release@v2
-              with:
-                  tag_name: ${{ needs.build.outputs.version }}
-                  name: "VRTX v${{ needs.build.outputs.version }} (开发版)"
-                  body_path: release_notes.md
-                  files: |
-                      release/dist/*.zip
-                      release/setup/*.exe
-                  draft: false
-                  prerelease: true
-              env:
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.build.outputs.version }}
+          name: VRTX v${{ needs.build.outputs.version }}
+          body_path: release_body.md
+          files: |
+            release/*.zip
+            release/releases/*.exe
+            release/releases/*.sha256
+            release/releases/nsgo-update.yaml
+            release/releases/install.ps1
+            release/releases/install.sh
+          draft: false
+          prerelease: ${{ contains(needs.build.outputs.version, '-') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
