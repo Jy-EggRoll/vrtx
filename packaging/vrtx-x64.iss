@@ -38,7 +38,10 @@ Name: "desktopicon"; \
 
 [Files]
 Source: "{#Stage}\vrtx.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\vrtx-bridge.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\ahk\*"; DestDir: "{app}\ahk"; \
+    Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Stage}\browser-extension\*"; DestDir: "{app}\browser-extension"; \
     Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -51,6 +54,10 @@ Filename: "{app}\{#AppExeName}"; \
     Description: "{cm:LaunchProgram,{#AppName}}"; \
     Flags: nowait postinstall skipifsilent unchecked
 
+[UninstallRun]
+Filename: "{app}\vrtx-bridge.exe"; Parameters: "prepare-update"; \
+    Flags: runhidden waituntilterminated; RunOnceId: "UnregisterVrtxChromeHost"
+
 [UninstallDelete]
 ; 运行期产生的配置与日志；自启动开关可能创建的 lnk 一并清理（不存在则静默跳过）
 Type: files; Name: "{app}\vrtx.json"
@@ -58,6 +65,43 @@ Type: filesandordirs; Name: "{localappdata}\VRTX"
 Type: files; Name: "{userappdata}\Microsoft\Windows\Start Menu\Programs\Startup\VRTX.lnk"
 
 [Code]
+// 覆盖桥接程序前先注销 Native Messaging Host，并终止当前用户的桥接进程。
+// Chrome 启动的宿主会持续占用 vrtx-bridge.exe，直接覆盖会失败。
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Bridge: String;
+  ResultCode: Integer;
+begin
+  Bridge := ExpandConstant('{app}\vrtx-bridge.exe');
+  Result := '';
+  if not FileExists(Bridge) then
+    Exit;
+
+  if (not Exec(Bridge, 'prepare-update', '', SW_HIDE,
+      ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+    Result := '无法停止正在运行的 Chrome 标签页桥接程序。' + #13#10 +
+              '请关闭 Chrome 后重试安装。';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Bridge: String;
+  ResultCode: Integer;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+
+  Bridge := ExpandConstant('{app}\vrtx-bridge.exe');
+  if (not Exec(Bridge, 'register', '', SW_HIDE,
+      ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+  begin
+    Log('Chrome Native Messaging Host 注册失败，退出码：' + IntToStr(ResultCode));
+    SuppressibleMsgBox('VRTX 已安装，但未能注册 Chrome 标签页桥接程序。' + #13#10 +
+      '请关闭 Chrome，然后运行安装目录中的 vrtx-bridge.exe register。',
+      mbError, MB_OK, IDOK);
+  end;
+end;
+
 // 卸载时删除开机自启动任务。
 //
 // 放在代码段而不是 [UninstallRun]，是为了按执行结果决定是否提示用户：

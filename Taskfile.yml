@@ -19,6 +19,8 @@ vars:
         echo "1.0.0.0"
       fi
   LDFLAGS: '-s -w -H windowsgui -X main.Version={{.VERSION}} -X main.BuildTime={{.BUILDTIME}}'
+  # 浏览器桥接程序不带管理员清单，同时隐藏原生消息宿主的控制台窗口
+  BRIDGE_LDFLAGS: '-s -w -H windowsgui'
 
 tasks:
   default:
@@ -45,10 +47,18 @@ tasks:
       - GOOS=windows go vet ./...
 
   test:
-    desc: 运行全部 Go 测试（不使用缓存）
-    # 同样在 GOOS=windows 下编译；当前无测试文件，仅做编译期校验
+    desc: 运行可在当前主机执行的 Go 测试，并交叉编译 Windows 测试二进制
     cmds:
-      - GOOS=windows go test ./... -count=1
+      # 跨平台逻辑在当前主机运行；Windows 专用包通过交叉编译检查测试代码和构建约束
+      - go test ./cmd/vrtx-bridge -count=1
+      - mkdir -p build/test
+      - GOOS=windows GOARCH=amd64 go test -c -o build/test/vrtx-bridge-windows-amd64.test.exe ./cmd/vrtx-bridge
+      - GOOS=windows GOARCH=arm64 go test -c -o build/test/vrtx-bridge-windows-arm64.test.exe ./cmd/vrtx-bridge
+
+  test:browser-extension:
+    desc: 运行 Chrome 扩展的数据处理与协议一致性测试
+    cmds:
+      - node --test browser-extension/tests/*.test.mjs
 
   verify:
     desc: 运行全部验证检查
@@ -56,6 +66,7 @@ tasks:
       - task: fmt:check
       - task: vet
       - task: test
+      - task: test:browser-extension
 
   generate:
     desc: 生成 Windows 资源文件（图标 + 版本号，含 amd64/arm64）
@@ -84,29 +95,57 @@ tasks:
       - mkdir -p build
       - CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -ldflags="{{.LDFLAGS}}" -trimpath -o build/{{.APP}}-windows-arm64.exe .
 
+  build:bridge:windows:amd64:
+    desc: 交叉编译 Windows amd64 Chrome 标签页桥接程序
+    cmds:
+      - mkdir -p build
+      - CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="{{.BRIDGE_LDFLAGS}}" -trimpath -o build/vrtx-bridge-windows-amd64.exe ./cmd/vrtx-bridge
+
+  build:bridge:windows:arm64:
+    desc: 交叉编译 Windows arm64 Chrome 标签页桥接程序
+    cmds:
+      - mkdir -p build
+      - CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -ldflags="{{.BRIDGE_LDFLAGS}}" -trimpath -o build/vrtx-bridge-windows-arm64.exe ./cmd/vrtx-bridge
+
   build-all:
-    desc: 构建全部 Windows 平台二进制
+    desc: 构建全部 Windows 平台二进制与 Chrome 桥接程序
     deps:
       - build:windows:amd64
       - build:windows:arm64
+      - build:bridge:windows:amd64
+      - build:bridge:windows:arm64
+
+  package:browser-extension:
+    desc: 打包可加载的 Chrome 扩展
+    cmds:
+      - rm -rf build/browser-extension-pkg
+      - mkdir -p build/browser-extension-pkg
+      - cp browser-extension/manifest.json browser-extension/background.js browser-extension/lib.js browser-extension/README.md build/browser-extension-pkg/
+      - cd build/browser-extension-pkg && python3 -m zipfile -c ../vrtx-browser-extension.zip manifest.json background.js lib.js README.md
+      - rm -rf build/browser-extension-pkg
 
   package:
-    desc: 构建全部平台并打包为发布压缩包（exe + AHK 解释器与脚本）
+    desc: 构建全部平台并打包发布压缩包（主程序、桥接程序、AHK 与浏览器扩展）
     deps:
       - build-all
+      - package:browser-extension
     cmds:
-      - rm -rf build/pkg && mkdir -p build/pkg/ahk
+      - rm -rf build/pkg && mkdir -p build/pkg/ahk build/pkg/browser-extension
       - cp -r ahk/. build/pkg/ahk/
+      - cp browser-extension/manifest.json browser-extension/background.js browser-extension/lib.js browser-extension/README.md build/pkg/browser-extension/
       # 用 Python 标准库压缩，避免依赖系统 zip 命令（CI 与本地行为一致）
       - cp build/vrtx-windows-amd64.exe build/pkg/vrtx.exe
-      - cd build/pkg && python3 -m zipfile -c ../vrtx-windows-amd64.zip vrtx.exe ahk
+      - cp build/vrtx-bridge-windows-amd64.exe build/pkg/vrtx-bridge.exe
+      - cd build/pkg && python3 -m zipfile -c ../vrtx-windows-amd64.zip vrtx.exe vrtx-bridge.exe ahk browser-extension
       - cp build/vrtx-windows-arm64.exe build/pkg/vrtx.exe
-      - cd build/pkg && python3 -m zipfile -c ../vrtx-windows-arm64.zip vrtx.exe ahk
+      - cp build/vrtx-bridge-windows-arm64.exe build/pkg/vrtx-bridge.exe
+      - cd build/pkg && python3 -m zipfile -c ../vrtx-windows-arm64.zip vrtx.exe vrtx-bridge.exe ahk browser-extension
       - rm -rf build/pkg
-      - rm -f build/vrtx-windows-*.exe
+      - rm -f build/vrtx-windows-*.exe build/vrtx-bridge-windows-*.exe
     generates:
       - build/vrtx-windows-amd64.zip
       - build/vrtx-windows-arm64.zip
+      - build/vrtx-browser-extension.zip
 
   windows:
     desc: 本地构建 Windows amd64

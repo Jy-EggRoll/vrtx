@@ -38,6 +38,11 @@ jobs:
               with:
                   version: 3.x
 
+            - name: Setup Node
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+
             # goversioninfo 用于生成 Windows PE 资源（图标 + 版本号），本地由 mise 提供，CI 需显式安装
             - name: Install goversioninfo
               run: go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@latest
@@ -96,7 +101,7 @@ jobs:
                   name: dist
                   path: dist
 
-            # zip 内为根级 vrtx.exe + ahk\ 目录，解压即得安装器所需的完整内容
+            # zip 内为根级主程序、桥接程序、AHK 与浏览器扩展，解压即得安装器所需内容
             - name: Unpack portable package
               shell: pwsh
               run: Expand-Archive -Path "dist/vrtx-windows-amd64.zip" -DestinationPath "stage"
@@ -186,6 +191,7 @@ jobs:
                     echo "| 安装器 | x64 | [vrtx-setup-x64.exe](https://github.com/${{ github.repository }}/releases/download/$CUR/vrtx-setup-x64.exe) |"
                     echo "| 便携版 | x64 | [vrtx-windows-amd64.zip](https://github.com/${{ github.repository }}/releases/download/$CUR/vrtx-windows-amd64.zip) |"
                     echo "| 便携版 | ARM64 | [vrtx-windows-arm64.zip](https://github.com/${{ github.repository }}/releases/download/$CUR/vrtx-windows-arm64.zip) |"
+                    echo "| Chrome 扩展 | 通用 | [vrtx-browser-extension.zip](https://github.com/${{ github.repository }}/releases/download/$CUR/vrtx-browser-extension.zip) |"
                     echo ""
                     echo "## ARM64 说明"
                     echo ""

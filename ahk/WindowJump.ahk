@@ -18,12 +18,14 @@ if A_Args.Length >= 1 {
 WindowJumpPinyinPartialMatch := true
 WindowJumpShortcutLabel := "[软件]"
 WindowJumpBookmarkLabel := "[书签]"
+WindowJumpBrowserTabLabel := "[标签页]"
 VRTX_BASE := A_Temp "\VRTX"
 WindowJumpPrevActiveHwnd := 0
 
 ; 图标缓存放在文件级而不是函数 static：EditBox 的 Change 回调是一个闭包，它需要把缓存引用交给搜索函数，而“闭包对外层函数的 static 取引用”这一组合官方文档没有正面描述（Functions.htm 只说嵌套函数可以引用外层的局部与 static 变量），提升为全局后各处按名引用，不再依赖解释器对这一组合的处理方式。
 iconCache := Map()
 shortcutCache := Map()
+tabIconCache := Map()
 
 ; AHK 侧的异常日志与 Go 侧的 vrtx.log 放在同一目录，便于对照时间线；用独立文件名是因为两个进程各自持有句柄，写同一个文件会互相干扰。目录从环境变量读取：AHK 只有 A_AppData，它指向 Roaming，没有对应的 LOCALAPPDATA 内建变量，而 Go 侧的 os.UserCacheDir() 使用的正是后者。环境变量缺失时回退到临时目录，避免把日志写到当前盘根目录。
 VRTX_LOG_DIR := EnvGet("LOCALAPPDATA")
@@ -31,6 +33,7 @@ if (VRTX_LOG_DIR = "")
     VRTX_LOG_DIR := A_Temp
 VRTX_LOG_DIR .= "\VRTX"
 WindowJumpLogFile := VRTX_LOG_DIR "\ahk.log"
+BrowserTabsDir := VRTX_LOG_DIR "\browser-tabs"
 if !DirExist(VRTX_LOG_DIR)
     DirCreate(VRTX_LOG_DIR)
 
@@ -40,7 +43,7 @@ ScoreCfg := {
     Pinyin: 800,
     PinyinStart: 200,
     TargetLenFactor: 100,
-    CatWeight: Map("Shortcuts", 500, "Bookmarks", 0),
+    CatWeight: Map("Shortcuts", 500, "Tabs", 350, "Bookmarks", 0),
 }
 
 ; 与 Go 侧的启动、退出标记配对，缺少其中一条就说明进程是被外部终止的
@@ -105,6 +108,7 @@ SearchWindows(query) {
                     hwnd: hwnd,
                     isShortcut: false,
                     isAdmin: false,
+                    kind: "window",
                     iconProcess: process
                 })
             }
@@ -143,6 +147,7 @@ SearchVRTXCategory(query, category, label, adminOnly := false) {
                     hwnd: fullPath,
                     isShortcut: true,
                     isAdmin: true,
+                    kind: "shortcut",
                     iconProcess: ""
                 })
             } else {
@@ -152,7 +157,65 @@ SearchVRTXCategory(query, category, label, adminOnly := false) {
                     hwnd: fullPath,
                     isShortcut: true,
                     isAdmin: false,
+                    kind: "shortcut",
                     iconProcess: ""
+                })
+            }
+        }
+    }
+    return results
+}
+
+SearchBrowserTabs(query) {
+    global BrowserTabsDir, WindowJumpBrowserTabLabel
+    results := []
+    if !DirExist(BrowserTabsDir)
+        return results
+    searchLower := StrLower(query)
+    loop files, BrowserTabsDir "\*\tabs.tsv", "F"
+    {
+        file := 0
+        content := ""
+        try {
+            file := FileOpen(A_LoopFileFullPath, "r", "UTF-8")
+            if (file)
+                content := file.Read()
+        } catch Error as e {
+            LogError(e, WindowJumpLogFile)
+        } finally {
+            if (file)
+                file.Close()
+        }
+        for line in StrSplit(content, "`n", "`r") {
+            if (Trim(line) = "")
+                continue
+            fields := StrSplit(line, "`t")
+            if (fields.Length < 6)
+                continue
+            instanceId := fields[1]
+            tabId := fields[2]
+            iconPath := fields[4]
+            title := fields[5]
+            url := fields[6]
+            fullText := StrLower(title . " " . url)
+            score := (query = "") ? 1 : FuzzyScore(searchLower, fullText)
+            if (score > 0) {
+                if (query != "")
+                    score += ScoreCfg.CatWeight["Tabs"]
+                host := url
+                if RegExMatch(url, "i)^https?://([^/]+)", &match)
+                    host := match[1]
+                results.Push({
+                    score: score,
+                    text: WindowJumpBrowserTabLabel . " " . title . " — " . host,
+                    hwnd: "",
+                    isShortcut: false,
+                    isAdmin: false,
+                    iconProcess: "",
+                    kind: "tab",
+                    instanceId: instanceId,
+                    tabId: tabId,
+                    iconPath: iconPath
                 })
             }
         }
@@ -309,7 +372,7 @@ WindowJump(pinyinPartialMatch := "") {
     prevCtx := SetPerMonitorContext()
     try {
         layout := GetOverlayLayout()
-        global IsDarkMode, AccentColor, iconCache, shortcutCache
+        global IsDarkMode, AccentColor, iconCache, shortcutCache, tabIconCache
         px := (v) => Round(v * layout.scale)
         currentTheme := IsDarkMode ? "dark" : "light"
         currentAccent := AccentColor
@@ -326,6 +389,7 @@ WindowJump(pinyinPartialMatch := "") {
                 hIL := 0
                 iconCache := Map()
                 shortcutCache := Map()
+                tabIconCache := Map()
             }
         }
         lastTheme := currentTheme
@@ -354,14 +418,14 @@ WindowJump(pinyinPartialMatch := "") {
         MyGui.BackColor := BgColor
         MyGui.SetFont("s" . layout.font . " c" . FontColor, "微软雅黑")
 
-        MyGui.Add("Text", "x" . px(25) . " y" . px(15) . " h" . px(30) . " c" . AccentColor, "快速跳转 | Del 关闭窗口 | s 打开软件 | b 书签 | as 管理员")
+        MyGui.Add("Text", "x" . px(25) . " y" . px(15) . " h" . px(30) . " c" . AccentColor, "快速跳转 | Del 关闭窗口 | s 软件 | b 书签 | t 标签页 | as 管理员")
 
         EditBox := MyGui.Add("Edit", "x" . px(20) . " y" . px(45) . " w" . px(560) . " h" . px(22) . " vSearchInput -E0x200 Background" . ListViewBg)
 
         hIL := CreateIconList(layout.iconSize)
 
         ResultList := MyGui.Add("ListView", "x" . px(20) . " y" . px(95) . " w" . px(560) . " r14 -Multi -Hdr -E0x200 vResultList +LV0x140 Background" .
-            ListViewBg . " c" . FontColor, ["Display", "HWND", "IsShortcut", "IsAdmin"])
+            ListViewBg . " c" . FontColor, ["Display", "HWND", "IsShortcut", "IsAdmin", "Kind", "InstanceId", "TabId"])
 
         ; 显式指定 small：图标尺寸大于系统小图标时，不指定类型会被当成大图标列表，而 report 视图只接受 small，图标就无法显示
         ResultList.SetImageList(hIL, 1)
@@ -369,6 +433,9 @@ WindowJump(pinyinPartialMatch := "") {
         ResultList.ModifyCol(2, 0)
         ResultList.ModifyCol(3, 0)
         ResultList.ModifyCol(4, 0)
+        ResultList.ModifyCol(5, 0)
+        ResultList.ModifyCol(6, 0)
+        ResultList.ModifyCol(7, 0)
 
         RefreshAllWindows(ResultList, hIL, iconCache)
 
@@ -405,7 +472,8 @@ CloseSelectedWindow(LV) {
     if (row > 0) {
         hwnd := LV.GetText(row, 2)
         isShortcut := LV.GetText(row, 3) = "1"
-        if (hwnd && !isShortcut) {
+        isTab := LV.GetText(row, 5) = "tab"
+        if (hwnd && !isShortcut && !isTab) {
             ; 临时开启 DetectHiddenWindows，保证可以跨虚拟桌面关闭软件窗口
             bakDetectHidden := A_DetectHiddenWindows
             DetectHiddenWindows(true)
@@ -439,7 +507,7 @@ UpdateSearch(EditObj, LV, hIL) {
     searchQuery := rawInput
 
     if (vrtxAvailable) {
-        prefixMap := Map("as ", "admin", "b ", "bookmark", "s ", "shortcut")
+        prefixMap := Map("as ", "admin", "b ", "bookmark", "s ", "shortcut", "t ", "tab")
         for prefix, m in prefixMap {
             if (SubStr(rawInput, 1, StrLen(prefix)) = prefix) {
                 mode := m
@@ -449,7 +517,7 @@ UpdateSearch(EditObj, LV, hIL) {
         }
         ; 后缀模式：支持 "feishu b"、"steam s" 等写法
         if (mode = "window") {
-            suffixMap := Map(" as", "admin", " b", "bookmark", " s", "shortcut")
+            suffixMap := Map(" as", "admin", " b", "bookmark", " s", "shortcut", " t", "tab")
             for suffix, m in suffixMap {
                 if (SubStr(rawInput, -StrLen(suffix)) = suffix) {
                     mode := m
@@ -462,9 +530,14 @@ UpdateSearch(EditObj, LV, hIL) {
 
     results := []
     if (mode = "window") {
-        results := SearchWindows(searchQuery)
-        ; 窗口搜索无结果时，自动进入启动器模式搜索软件与书签（不含管理员软件）
-        if (results.Length = 0 && vrtxAvailable) {
+        windowResults := SearchWindows(searchQuery)
+        for _, r in windowResults
+            results.Push(r)
+        tabResults := SearchBrowserTabs(searchQuery)
+        for _, r in tabResults
+            results.Push(r)
+        ; 窗口和标签页都无结果时，自动进入启动器模式搜索软件与书签（不含管理员软件）
+        if (windowResults.Length = 0 && tabResults.Length = 0 && vrtxAvailable) {
             softwareResults := SearchVRTXCategory(searchQuery, "Shortcuts", WindowJumpShortcutLabel, false)
             bookmarkResults := SearchVRTXCategory(searchQuery, "Bookmarks", WindowJumpBookmarkLabel, false)
             for _, r in softwareResults
@@ -478,6 +551,8 @@ UpdateSearch(EditObj, LV, hIL) {
         results := SearchVRTXCategory(searchQuery, "Shortcuts", WindowJumpShortcutLabel, false)
     } else if (mode = "admin") {
         results := SearchVRTXCategory(searchQuery, "Shortcuts", WindowJumpShortcutLabel, true)
+    } else if (mode = "tab") {
+        results := SearchBrowserTabs(searchQuery)
     }
 
     if (results.Length > 0) {
@@ -501,13 +576,19 @@ UpdateSearch(EditObj, LV, hIL) {
                     iconIdx := GetFileIconIndex(res.hwnd, hIL)
                     shortcutCache[res.hwnd] := iconIdx
                 }
+            } else if (res.kind = "tab") {
+                iconIdx := GetBrowserTabIconIndex(res, hIL)
             } else {
                 if (res.iconProcess != "") {
                     iconIdx := GetIconIndexByProcess(res.iconProcess, hIL, iconCache)
                 }
             }
-            LV.Add("Icon" . iconIdx, res.text, res.hwnd, res.isShortcut ? "1" : "0",
-                res.isAdmin ? "1" : "0")
+            if (res.kind = "tab") {
+                LV.Add("Icon" . iconIdx, res.text, "", "0", "0", "tab", res.instanceId, res.tabId)
+            } else {
+                LV.Add("Icon" . iconIdx, res.text, res.hwnd, res.isShortcut ? "1" : "0",
+                    res.isAdmin ? "1" : "0")
+            }
         }
     }
 
@@ -585,6 +666,24 @@ GetIconIndexByProcess(process, hIL, iconCache) {
     iconIdx := GetUwpIconIndex(hwnd, hIL)
     iconCache[process] := iconIdx
     return iconIdx
+}
+
+GetBrowserTabIconIndex(res, hIL) {
+    global tabIconCache, iconCache
+    if (res.iconPath && FileExist(res.iconPath)) {
+        if (tabIconCache.Has(res.iconPath))
+            return tabIconCache[res.iconPath]
+        try {
+            iconIdx := IL_Add(hIL, res.iconPath)
+            if (iconIdx > 0) {
+                tabIconCache[res.iconPath] := iconIdx
+                return iconIdx
+            }
+        } catch Error as e {
+            LogError(e, WindowJumpLogFile)
+        }
+    }
+    return GetIconIndexByProcess("chrome.exe", hIL, iconCache)
 }
 
 GetUwpIconIndex(hwnd, hIL) {
@@ -732,6 +831,15 @@ HandleEnter(GuiObj) {
 
 ActivateWin(LV, RowNumber) {
     try {
+        kind := LV.GetText(RowNumber, 5)
+        if (kind = "tab") {
+            instanceId := LV.GetText(RowNumber, 6)
+            tabId := LV.GetText(RowNumber, 7)
+            LV.Gui.Hide()
+            Sleep 50
+            ActivateBrowserTab(instanceId, tabId)
+            return
+        }
         hwnd := LV.GetText(RowNumber, 2)
         isShortcut := LV.GetText(RowNumber, 3) = "1"
         isAdmin := LV.GetText(RowNumber, 4) = "1"
@@ -762,6 +870,20 @@ ActivateWin(LV, RowNumber) {
                 }
             }
         }
+    } catch Error as e {
+        LogError(e, WindowJumpLogFile)
+    }
+}
+
+ActivateBrowserTab(instanceId, tabId) {
+    bridgePath := A_ScriptDir "\..\vrtx-bridge.exe"
+    if !FileExist(bridgePath) {
+        LogInfo("无法激活浏览器标签页：缺少 vrtx-bridge.exe", WindowJumpLogFile)
+        return
+    }
+    try {
+        DllCall("user32\AllowSetForegroundWindow", "int", -1)
+        Run('"' . bridgePath . '" activate ' . instanceId . " " . tabId, , "Hide")
     } catch Error as e {
         LogError(e, WindowJumpLogFile)
     }
