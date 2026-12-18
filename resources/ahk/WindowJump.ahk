@@ -33,7 +33,7 @@ if (VRTX_LOG_DIR = "")
     VRTX_LOG_DIR := A_Temp
 VRTX_LOG_DIR .= "\VRTX"
 WindowJumpLogFile := VRTX_LOG_DIR "\ahk.log"
-BrowserTabsDir := VRTX_LOG_DIR "\browser-tabs"
+BrowserTabsDir := VRTX_BASE "\browser-tabs"
 if !DirExist(VRTX_LOG_DIR)
     DirCreate(VRTX_LOG_DIR)
 
@@ -706,10 +706,12 @@ GetFileIconIndex(filePath, hIL) {
             if (iconFile) {
                 iconPath := iconFile
                 if (iconNum > 0) {
-                    return IL_Add(hIL, iconPath, iconNum)
+                    iconIdx := IL_Add(hIL, iconPath, iconNum)
                 } else {
-                    return IL_Add(hIL, iconPath)
+                    iconIdx := IL_Add(hIL, iconPath)
                 }
+                if iconIdx > 0
+                    return iconIdx
             }
             if (targetPath) {
                 filePath := targetPath
@@ -730,7 +732,8 @@ GetExeIconIndex(filePath, hIL) {
                 ; SHGetFileInfo 返回的图标要由调用方释放，否则每获取一个图标就会泄漏一个
                 idx := IL_Add(hIL, "HICON:" . hIcon)
                 DllCall("DestroyIcon", "ptr", hIcon)
-                return idx
+                if idx > 0
+                    return idx
             }
         }
     }
@@ -748,7 +751,9 @@ GetUwpIconFromWindow(hwnd, hIL) {
         hIcon := DllCall(A_PtrSize == 8 ? "GetClassLongPtr" : "GetClassLong", "Ptr", hwnd, "Int", -34, "UPtr")
     }
     if hIcon {
-        return IL_Add(hIL, "HICON:" . hIcon)
+        iconIdx := IL_Add(hIL, "HICON:" . hIcon)
+        if iconIdx > 0
+            return iconIdx
     }
     return 1
 }
