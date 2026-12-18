@@ -3,9 +3,19 @@ version: "3"
 vars:
   APP: vrtx
   VERSION:
-    sh: echo "${VERSION:-1.3.0}"
+    sh: |
+      if [ -n "${VERSION:-}" ]; then
+        echo "$VERSION"
+      else
+        sed -n 's/^version:[[:space:]]*//p' nsgo.yaml | head -n1
+      fi
   BUILD_NUMBER:
-    sh: echo "${BUILD_NUMBER:-1}"
+    sh: |
+      if [ -n "${BUILD_NUMBER:-}" ]; then
+        echo "$BUILD_NUMBER"
+      else
+        sed -n 's/^build_number:[[:space:]]*//p' nsgo.yaml | head -n1
+      fi
   CHANNEL:
     sh: echo "${CHANNEL:-direct}"
   RELEASE_NOTES:
