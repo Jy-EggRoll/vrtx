@@ -92,7 +92,7 @@ tasks:
     desc: 打包可手动加载的 Chrome 扩展
     cmds:
       - rm -rf build/browser-extension-pkg
-      - mkdir -p build/browser-extension-pkg
+      - mkdir -p build/browser-extension-pkg dist
       - cp resources/browser-extension/manifest.json resources/browser-extension/background.js resources/browser-extension/lib.js resources/browser-extension/README.md build/browser-extension-pkg/
       - cd build/browser-extension-pkg && python3 -m zipfile -c ../../dist/vrtx-browser-extension.zip manifest.json background.js lib.js README.md
       - rm -rf build/browser-extension-pkg
