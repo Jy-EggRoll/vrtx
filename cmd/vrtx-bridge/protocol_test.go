@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -90,6 +91,9 @@ func TestNativeHostLaunchArguments(t *testing.T) {
 	}
 	if !isNativeHostLaunch([]string{nativeHostAllowedOrigin, "--parent-window=0"}) {
 		t.Fatal("应识别浏览器传入的父窗口参数")
+	}
+	if !isNativeHostLaunch([]string{"--parent-window=0", strings.TrimSuffix(nativeHostAllowedOrigin, "/")}) {
+		t.Fatal("应接受不带尾斜杠且顺序不同的启动参数")
 	}
 	if isNativeHostLaunch([]string{"chrome-extension://other/"}) {
 		t.Fatal("不应接受未授权的扩展来源")

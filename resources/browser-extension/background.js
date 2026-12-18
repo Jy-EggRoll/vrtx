@@ -181,6 +181,10 @@ async function fetchAndSendIcon({ origin, pageUrl }) {
 }
 
 async function handleHostMessage(message) {
+	if (message?.type === "error") {
+		console.error("VRTX 桥接程序错误:", message.message)
+		return
+	}
 	if (!message || message.type !== "activate") return
 	const requestId =
 		typeof message.requestId === "string" && message.requestId.length <= 64

@@ -126,14 +126,28 @@ type readPacket struct {
 }
 
 func isNativeHostLaunch(args []string) bool {
-	if len(args) == 0 || args[0] != nativeHostAllowedOrigin {
-		return false
+	allowed := strings.TrimSuffix(nativeHostAllowedOrigin, "/")
+	for _, arg := range args {
+		if strings.TrimSuffix(arg, "/") == allowed {
+			return true
+		}
 	}
-	return len(args) == 1 || (len(args) == 2 && strings.HasPrefix(args[1], "--parent-window="))
+	return false
+}
+
+func reportNativeHostError(err error) {
+	if err == nil {
+		return
+	}
+	_ = newNativeCodec(os.Stdin, os.Stdout).Write(struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	}{Type: "error", Message: err.Error()})
 }
 
 func main() {
-	if len(os.Args) > 1 && !isNativeHostLaunch(os.Args[1:]) {
+	nativeLaunch := isNativeHostLaunch(os.Args[1:])
+	if len(os.Args) > 1 && !nativeLaunch {
 		switch os.Args[1] {
 		case "activate":
 			if len(os.Args) != 4 {
@@ -183,6 +197,9 @@ func main() {
 		return
 	}
 	if err := runNativeHost(); err != nil {
+		if nativeLaunch {
+			reportNativeHostError(err)
+		}
 		log.Printf("桥接程序退出: %v", err)
 		os.Exit(1)
 	}
