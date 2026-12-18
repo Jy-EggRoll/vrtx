@@ -10,7 +10,6 @@ import (
 	"github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
-	"github.com/nsgo-dev/nsgo/updater"
 )
 
 var running atomic.Bool
@@ -74,7 +73,10 @@ func runApplication(app *core.Scope) {
 			return []desktop.MenuItem{
 				{Label: "打开设置", OnSelect: func() { state.openPage(app, "settings") }},
 				{Label: "查看日志", OnSelect: func() { state.openPage(app, "logs") }},
-				{Label: "检查更新…", OnSelect: func() { updater.Check(app) }},
+				{Label: "检查更新…", OnSelect: func() {
+					state.openPage(app, pageSettings)
+					state.checkForUpdates()
+				}},
 				{Separator: true},
 				{
 					Label:     "开机自动启动",
@@ -84,7 +86,7 @@ func runApplication(app *core.Scope) {
 				},
 				{Separator: true},
 				{Label: "重启", OnSelect: func() { desktop.RequestRestart(app) }},
-				{Label: "退出", OnSelect: func() { quitAndCleanup(app, cancel) }},
+				{Label: "退出", OnSelect: func() { desktop.RequestQuit(app) }},
 			}
 		},
 	})
@@ -114,12 +116,4 @@ func runApplication(app *core.Scope) {
 		}
 		startWatch(ctx)
 	}()
-}
-
-func quitAndCleanup(app *core.Scope, cancel context.CancelFunc) {
-	cancel()
-	if err := clearSearchOutput(getOutputDir()); err != nil {
-		logWarn("退出前清理搜索输出失败：%v", err)
-	}
-	app.Quit()
 }

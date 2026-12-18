@@ -22,14 +22,16 @@ const (
 )
 
 type appState struct {
-	app          *core.Scope
-	page         *core.Signal[string]
-	logs         *core.Signal[[]logEntry]
-	status       *core.Signal[string]
-	autoStart    *core.Signal[bool]
-	config       *core.Signal[Config]
-	cleanupOpen  *core.Signal[bool]
-	extensionDir string
+	app           *core.Scope
+	page          *core.Signal[string]
+	logs          *core.Signal[[]logEntry]
+	status        *core.Signal[string]
+	autoStart     *core.Signal[bool]
+	config        *core.Signal[Config]
+	cleanupOpen   *core.Signal[bool]
+	extensionDir  string
+	updateFinding *core.Signal[bool]
+	updateNotice  *core.Signal[string]
 }
 
 func newAppState(app *core.Scope) *appState {
@@ -37,14 +39,16 @@ func newAppState(app *core.Scope) *appState {
 	reverseLogEntries(entries)
 	extensionDir, _ := resourceDirectory("browser-extension")
 	return &appState{
-		app:          app,
-		page:         core.NewSignal(app, pageSettings),
-		logs:         core.NewSignalFunc(app, entries, nil),
-		status:       core.NewSignal(app, ""),
-		autoStart:    core.NewSignal(app, detectAutoStart() == autostartOn),
-		config:       core.NewSignal(app, *current()),
-		cleanupOpen:  core.NewSignal(app, false),
-		extensionDir: extensionDir,
+		app:           app,
+		page:          core.NewSignal(app, pageSettings),
+		logs:          core.NewSignalFunc(app, entries, nil),
+		status:        core.NewSignal(app, ""),
+		autoStart:     core.NewSignal(app, detectAutoStart() == autostartOn),
+		config:        core.NewSignal(app, *current()),
+		cleanupOpen:   core.NewSignal(app, false),
+		extensionDir:  extensionDir,
+		updateFinding: core.NewSignal(app, false),
+		updateNotice:  core.NewSignal(app, ""),
 	}
 }
 
@@ -323,6 +327,7 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 					},
 				},
 			},
+			updateSection(state),
 			ui.FormSection{
 				Title:  "提取内容",
 				Footer: "设置保存后立即应用；停用类别时已有结果会保留到下次清理重建。",
