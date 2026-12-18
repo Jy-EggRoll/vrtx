@@ -1,6 +1,7 @@
 import {
 	PROTOCOL_VERSION,
 	bytesToBase64,
+	hasPngSignature,
 	normalizeTabs,
 	representativePages,
 } from "./lib.js"
@@ -155,8 +156,13 @@ async function runIconWorker() {
 			const item = iconQueue.shift()
 			try {
 				await fetchAndSendIcon(item)
-			} catch {
+			} catch (error) {
 				// 图标失败时由 WindowJump 回退到 Chrome 图标，不阻断其他网页。
+				console.warn(
+					"VRTX 网页图标处理失败:",
+					item.origin,
+					error instanceof Error ? error.message : String(error),
+				)
 			} finally {
 				queuedIcons.delete(item.origin)
 			}
@@ -167,17 +173,54 @@ async function runIconWorker() {
 	}
 }
 
+async function pngBytesFromBlob(blob) {
+	const bytes = new Uint8Array(await blob.arrayBuffer())
+	if (hasPngSignature(bytes)) return bytes
+	if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") {
+		return null
+	}
+
+	const bitmap = await createImageBitmap(blob)
+	try {
+		const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+		const context = canvas.getContext("2d")
+		if (!context) return null
+		context.drawImage(bitmap, 0, 0)
+		const pngBlob = await canvas.convertToBlob({ type: "image/png" })
+		if (pngBlob.size === 0 || pngBlob.size > 256 * 1024) return null
+		const pngBytes = new Uint8Array(await pngBlob.arrayBuffer())
+		return hasPngSignature(pngBytes) ? pngBytes : null
+	} finally {
+		bitmap.close()
+	}
+}
+
 async function fetchAndSendIcon({ origin, pageUrl }) {
 	const iconUrl = new URL(chrome.runtime.getURL("/_favicon/"))
 	iconUrl.searchParams.set("pageUrl", pageUrl)
 	iconUrl.searchParams.set("size", "32")
 	const response = await fetch(iconUrl)
-	if (!response.ok) return
+	if (!response.ok) {
+		console.warn("VRTX 无法读取网页图标:", origin, response.status)
+		return
+	}
 	const blob = await response.blob()
-	if (blob.type !== "image/png" || blob.size === 0 || blob.size > 256 * 1024) return
-	const data = bytesToBase64(await blob.arrayBuffer())
+	if (blob.size === 0 || blob.size > 256 * 1024) {
+		console.warn("VRTX 网页图标大小无效:", origin, blob.size)
+		return
+	}
+	const bytes = await pngBytesFromBlob(blob)
+	if (!bytes || bytes.length === 0 || bytes.length > 256 * 1024) {
+		console.warn("VRTX 网页图标无法转换为 PNG:", origin, blob.type || "未知类型")
+		return
+	}
+	const data = bytesToBase64(bytes)
 	const sent = await postNative({ type: "icon", key: origin, data })
-	if (sent) sentIcons.add(origin)
+	if (sent) {
+		sentIcons.add(origin)
+	} else {
+		console.warn("VRTX 网页图标未发送:", origin)
+	}
 }
 
 async function handleHostMessage(message) {

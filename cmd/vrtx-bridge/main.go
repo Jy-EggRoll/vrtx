@@ -139,10 +139,17 @@ func reportNativeHostError(err error) {
 	if err == nil {
 		return
 	}
-	_ = newNativeCodec(os.Stdin, os.Stdout).Write(struct {
+	writeNativeHostError(newNativeCodec(os.Stdin, os.Stdout), err.Error())
+}
+
+func writeNativeHostError(codec *nativeCodec, message string) {
+	if codec == nil || message == "" {
+		return
+	}
+	_ = codec.Write(struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
-	}{Type: "error", Message: err.Error()})
+	}{Type: "error", Message: message})
 }
 
 func main() {
@@ -314,7 +321,9 @@ func runNativeHost() error {
 				err = store.WriteIcon(message.Key, data)
 			}
 			if err != nil {
-				log.Printf("忽略图标 %s: %v", sanitizeTSVField(message.Key), err)
+				safeKey := sanitizeTSVField(message.Key)
+				log.Printf("忽略图标 %s: %v", safeKey, err)
+				writeNativeHostError(codec, fmt.Sprintf("写入网页图标 %s 失败: %v", safeKey, err))
 			}
 		case "activateResult":
 			var message activateResultMessage

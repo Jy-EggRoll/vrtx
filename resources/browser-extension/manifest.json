@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VRTX Browser Tabs",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "向 VRTX 提供 Chrome 标签页和网页图标。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtZgY9NS79njWuu2qsbT25fxkbi7YjpFXFtetGZRUoYQ/gmMxbcH1TkhsgQ4p+KOiIGKaI6r/iWhF9UbObX/odHZk1OcPbf6fXqAVFPHOauvriYrN9g9dLFrqhuQ9MC+gNVhE56nqoB/fNf5Y0N5oMHZaEZhT+JxPqrzm5TgfMlToDkhUaolKbowtjwYfMrZLhQ4Sk5yE/twcXYoLt/2mTwFs5EYjqe3ij9A9PUH8A+DUEpTfwMZ1OohA5UbsFAyB5xrAZIJS+vBkUvy1f6xieYIyCGNG6/anVhEv+uit7TC6IymX8VaaTV18S8YescxoYcVurKCKwbEv0oJjMJ02dQIDAQAB",
   "permissions": [
