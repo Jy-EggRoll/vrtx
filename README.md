@@ -49,10 +49,10 @@ VRTX 是一个 Windows 常驻工具，以**极低资源占用**提供全局快�
 irm https://github.com/Jy-EggRoll/vrtx/releases/latest/download/install.ps1 | iex
 ```
 
-安装指定版本时，先设置版本号，再运行同一个脚本：
+安装指定版本时，将 `<版本号>` 替换为目标版本，再运行同一个脚本：
 
 ```powershell
-$env:VRTX_VERSION = '1.3.0'
+$env:VRTX_VERSION = '<版本号>'
 irm https://github.com/Jy-EggRoll/vrtx/releases/latest/download/install.ps1 | iex
 ```
 
