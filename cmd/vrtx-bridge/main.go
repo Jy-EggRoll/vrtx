@@ -19,18 +19,18 @@ import (
 const activationTimeout = 4 * time.Second
 
 type brokerResult struct {
-	message activateResultMessage
+	message tabCommandResultMessage
 	ok      bool
 }
 
-type activationBroker struct {
+type tabCommandBroker struct {
 	codec   *nativeCodec
 	mu      sync.Mutex
 	pending map[string]chan brokerResult
 }
 
-func newActivationBroker(codec *nativeCodec) *activationBroker {
-	return &activationBroker{
+func newTabCommandBroker(codec *nativeCodec) *tabCommandBroker {
+	return &tabCommandBroker{
 		codec:   codec,
 		pending: make(map[string]chan brokerResult),
 	}
@@ -44,7 +44,10 @@ func randomRequestID() (string, error) {
 	return hex.EncodeToString(value[:]), nil
 }
 
-func (b *activationBroker) SendActivation(ctx context.Context, tabID int64) error {
+func (b *tabCommandBroker) Send(ctx context.Context, command string, tabID int64) error {
+	if !validTabCommand(command) {
+		return errors.New("标签页操作无效")
+	}
 	if !validTabID(tabID) {
 		return errors.New("标签页编号无效")
 	}
@@ -62,8 +65,8 @@ func (b *activationBroker) SendActivation(ctx context.Context, tabID int64) erro
 		b.mu.Unlock()
 	}()
 
-	if err := b.codec.Write(activateMessage{
-		Type:      "activate",
+	if err := b.codec.Write(tabCommandMessage{
+		Type:      command,
 		RequestID: requestID,
 		TabID:     tabID,
 	}); err != nil {
@@ -100,7 +103,7 @@ func sanitizePipeError(value string) string {
 	return value
 }
 
-func (b *activationBroker) Complete(message activateResultMessage) {
+func (b *tabCommandBroker) Complete(message tabCommandResultMessage) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	ch, ok := b.pending[message.RequestID]
@@ -111,7 +114,7 @@ func (b *activationBroker) Complete(message activateResultMessage) {
 	ch <- brokerResult{message: message, ok: true}
 }
 
-func (b *activationBroker) CancelAll() {
+func (b *tabCommandBroker) CancelAll() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for requestID, ch := range b.pending {
@@ -156,18 +159,18 @@ func main() {
 	nativeLaunch := isNativeHostLaunch(os.Args[1:])
 	if len(os.Args) > 1 && !nativeLaunch {
 		switch os.Args[1] {
-		case "activate":
+		case "activate", "close":
 			if len(os.Args) != 4 {
-				log.Print("用法: vrtx-bridge activate <instance-id> <tab-id>")
+				log.Print("用法: vrtx-bridge activate|close <instance-id> <tab-id>")
 				os.Exit(2)
 			}
 			tabID, err := strconv.ParseInt(os.Args[3], 10, 64)
 			if err != nil || !validTabID(tabID) || !validInstanceID(os.Args[2]) {
-				log.Print("激活参数无效")
+				log.Print("标签页操作参数无效")
 				os.Exit(2)
 			}
-			if err := runActivateCommand(os.Args[2], tabID); err != nil {
-				log.Printf("激活标签页失败: %v", err)
+			if err := runTabCommand(os.Args[2], os.Args[1], tabID); err != nil {
+				log.Printf("操作浏览器标签页失败: %v", err)
 				os.Exit(1)
 			}
 		case "register":
@@ -258,7 +261,7 @@ func runNativeHost() error {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	broker := newActivationBroker(codec)
+	broker := newTabCommandBroker(codec)
 	defer broker.CancelAll()
 
 	pipeErrors := make(chan error, 1)
@@ -271,7 +274,7 @@ func runNativeHost() error {
 			if !store.HasTab(request.TabID) {
 				return pipeResponse{OK: false, Error: "标签页已不存在"}
 			}
-			if err := broker.SendActivation(ctx, request.TabID); err != nil {
+			if err := broker.Send(ctx, request.Type, request.TabID); err != nil {
 				return pipeResponse{OK: false, Error: err.Error()}
 			}
 			return pipeResponse{OK: true}
@@ -325,10 +328,10 @@ func runNativeHost() error {
 				log.Printf("忽略图标 %s: %v", safeKey, err)
 				writeNativeHostError(codec, fmt.Sprintf("写入网页图标 %s 失败: %v", safeKey, err))
 			}
-		case "activateResult":
-			var message activateResultMessage
+		case "activateResult", "tabResult":
+			var message tabCommandResultMessage
 			if err := decodeJSON(packet.body, &message); err != nil || message.RequestID == "" {
-				log.Print("忽略无效激活结果")
+				log.Print("忽略无效标签页操作结果")
 				continue
 			}
 			broker.Complete(message)

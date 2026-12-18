@@ -418,7 +418,7 @@ WindowJump(pinyinPartialMatch := "") {
         MyGui.BackColor := BgColor
         MyGui.SetFont("s" . layout.font . " c" . FontColor, "微软雅黑")
 
-        MyGui.Add("Text", "x" . px(25) . " y" . px(15) . " h" . px(30) . " c" . AccentColor, "快速跳转 | Del 关闭窗口 | s 软件 | b 书签 | t 标签页 | as 管理员")
+        MyGui.Add("Text", "x" . px(25) . " y" . px(15) . " h" . px(30) . " c" . AccentColor, "快速跳转 | Del 关闭 | s 软件 | b 书签 | t 标签页 | as 管理员")
 
         EditBox := MyGui.Add("Edit", "x" . px(20) . " y" . px(45) . " w" . px(560) . " h" . px(22) . " vSearchInput -E0x200 Background" . ListViewBg)
 
@@ -473,7 +473,18 @@ CloseSelectedWindow(LV) {
         hwnd := LV.GetText(row, 2)
         isShortcut := LV.GetText(row, 3) = "1"
         isTab := LV.GetText(row, 5) = "tab"
-        if (hwnd && !isShortcut && !isTab) {
+        if (isTab) {
+            instanceId := LV.GetText(row, 6)
+            tabId := LV.GetText(row, 7)
+            CloseBrowserTab(instanceId, tabId)
+            LV.Delete(row)
+            if (LV.GetCount() > 0) {
+                nextRow := (row > LV.GetCount()) ? LV.GetCount() : row
+                LV.Modify(nextRow, "Select Focus Vis")
+            }
+            return
+        }
+        if (hwnd && !isShortcut) {
             ; 临时开启 DetectHiddenWindows，保证可以跨虚拟桌面关闭软件窗口
             bakDetectHidden := A_DetectHiddenWindows
             DetectHiddenWindows(true)
@@ -881,14 +892,26 @@ ActivateWin(LV, RowNumber) {
 }
 
 ActivateBrowserTab(instanceId, tabId) {
+    try {
+        DllCall("user32\AllowSetForegroundWindow", "int", -1)
+        SendBrowserTabCommand("activate", instanceId, tabId)
+    } catch Error as e {
+        LogError(e, WindowJumpLogFile)
+    }
+}
+
+CloseBrowserTab(instanceId, tabId) {
+    SendBrowserTabCommand("close", instanceId, tabId)
+}
+
+SendBrowserTabCommand(command, instanceId, tabId) {
     bridgePath := A_ScriptDir "\..\vrtx-bridge.exe"
     if !FileExist(bridgePath) {
-        LogInfo("无法激活浏览器标签页：缺少 vrtx-bridge.exe", WindowJumpLogFile)
+        LogInfo("无法操作浏览器标签页：缺少 vrtx-bridge.exe", WindowJumpLogFile)
         return
     }
     try {
-        DllCall("user32\AllowSetForegroundWindow", "int", -1)
-        Run('"' . bridgePath . '" activate ' . instanceId . " " . tabId, , "Hide")
+        Run('"' . bridgePath . '" ' . command . ' ' . instanceId . " " . tabId, , "Hide")
     } catch Error as e {
         LogError(e, WindowJumpLogFile)
     }

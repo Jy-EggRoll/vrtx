@@ -113,7 +113,7 @@ func servePipeClient(file *os.File, handler func(pipeRequest) pipeResponse) {
 		_ = writePipeJSON(file, pipeResponse{OK: false, Error: "请求无效"}, pipeWriteTimeout)
 		return
 	}
-	if request.Type == "activate" {
+	if validTabCommand(request.Type) {
 		if !validTabID(request.TabID) {
 			_ = writePipeJSON(file, pipeResponse{OK: false, Error: "请求无效"}, pipeWriteTimeout)
 			return
@@ -126,8 +126,11 @@ func servePipeClient(file *os.File, handler func(pipeRequest) pipeResponse) {
 	_ = writePipeJSON(file, response, pipeWriteTimeout)
 }
 
-func runActivateCommand(instanceID string, tabID int64) error {
-	return runPipeRequest(instanceID, pipeRequest{Type: "activate", TabID: tabID}, pipeClientReadWait)
+func runTabCommand(instanceID, command string, tabID int64) error {
+	if !validTabCommand(command) {
+		return errors.New("标签页操作无效")
+	}
+	return runPipeRequest(instanceID, pipeRequest{Type: command, TabID: tabID}, pipeClientReadWait)
 }
 
 func runShutdownCommand(instanceID string) error {

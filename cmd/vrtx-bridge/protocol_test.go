@@ -12,7 +12,7 @@ import (
 func TestNativeCodecRoundTrip(t *testing.T) {
 	var stream bytes.Buffer
 	writer := newNativeCodec(bytes.NewReader(nil), &stream)
-	input := activateMessage{Type: "activate", RequestID: "abc", TabID: 42}
+	input := tabCommandMessage{Type: "close", RequestID: "abc", TabID: 42}
 	if err := writer.Write(input); err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +21,7 @@ func TestNativeCodecRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var output activateMessage
+	var output tabCommandMessage
 	if err := decodeJSON(body, &output); err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +51,9 @@ func TestInstanceAndTabValidation(t *testing.T) {
 	if validTabID(-1) || !validTabID(0) {
 		t.Fatal("标签页编号校验错误")
 	}
+	if !validTabCommand("activate") || !validTabCommand("close") || validTabCommand("other") {
+		t.Fatal("标签页操作校验错误")
+	}
 }
 
 func TestActivationBrokerMatchesResult(t *testing.T) {
@@ -58,25 +61,25 @@ func TestActivationBrokerMatchesResult(t *testing.T) {
 	defer reader.Close()
 	defer writer.Close()
 	codec := newNativeCodec(bytes.NewReader(nil), writer)
-	broker := newActivationBroker(codec)
+	broker := newTabCommandBroker(codec)
 	done := make(chan error, 1)
 	go func() {
-		done <- broker.SendActivation(context.Background(), 42)
+		done <- broker.Send(context.Background(), "activate", 42)
 	}()
 
 	body, err := newNativeCodec(reader, io.Discard).Read()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var request activateMessage
+	var request tabCommandMessage
 	if err := decodeJSON(body, &request); err != nil {
 		t.Fatal(err)
 	}
 	if request.Type != "activate" || request.TabID != 42 || request.RequestID == "" {
 		t.Fatalf("激活请求错误: %#v", request)
 	}
-	broker.Complete(activateResultMessage{
-		Type:      "activateResult",
+	broker.Complete(tabCommandResultMessage{
+		Type:      "tabResult",
 		RequestID: request.RequestID,
 		OK:        true,
 	})

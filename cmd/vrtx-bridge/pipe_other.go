@@ -11,6 +11,6 @@ func serveNamedPipe(_ context.Context, _ string, _ func(pipeRequest) pipeRespons
 	return errors.New("命名管道仅支持 Windows")
 }
 
-func runActivateCommand(_ string, _ int64) error {
-	return errors.New("标签页激活仅支持 Windows")
+func runTabCommand(_, _ string, _ int64) error {
+	return errors.New("浏览器标签页操作仅支持 Windows")
 }

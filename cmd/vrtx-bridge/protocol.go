@@ -99,13 +99,13 @@ type iconMessage struct {
 	Data string `json:"data"`
 }
 
-type activateMessage struct {
+type tabCommandMessage struct {
 	Type      string `json:"type"`
 	RequestID string `json:"requestId"`
 	TabID     int64  `json:"tabId"`
 }
 
-type activateResultMessage struct {
+type tabCommandResultMessage struct {
 	Type      string `json:"type"`
 	RequestID string `json:"requestId"`
 	OK        bool   `json:"ok"`
@@ -128,6 +128,10 @@ func validInstanceID(value string) bool {
 
 func validTabID(value int64) bool {
 	return value >= 0
+}
+
+func validTabCommand(value string) bool {
+	return value == "activate" || value == "close"
 }
 
 func decodeJSON(body []byte, value any) error {

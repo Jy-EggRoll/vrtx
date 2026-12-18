@@ -1,6 +1,6 @@
 # VRTX Browser Tabs
 
-这是一个无界面的 Chromium Manifest V3 扩展，可在 Edge 和 Chrome 中运行，只负责向 VRTX 提供当前标签页、网页图标，并执行标签页激活命令。使用入口仍然是 VRTX 的 WindowJump。
+这是一个无界面的 Chromium Manifest V3 扩展，可在 Edge 和 Chrome 中运行，只负责向 VRTX 提供当前标签页、网页图标，并执行标签页激活或关闭命令。使用入口仍然是 VRTX 的 WindowJump。
 
 WindowJump 默认在搜索结果中同时显示标签页；输入 `t ` 前缀或附加 ` t` 后缀时，仅搜索标签页。
 

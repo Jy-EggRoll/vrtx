@@ -228,7 +228,7 @@ async function handleHostMessage(message) {
 		console.error("VRTX 桥接程序错误:", message.message)
 		return
 	}
-	if (!message || message.type !== "activate") return
+	if (!message || (message.type !== "activate" && message.type !== "close")) return
 	const requestId =
 		typeof message.requestId === "string" && message.requestId.length <= 64
 			? message.requestId
@@ -238,13 +238,17 @@ async function handleHostMessage(message) {
 
 	if (requestId && Number.isInteger(tabId) && tabId >= 0) {
 		try {
-			const tab = await chrome.tabs.get(tabId)
-			const win = await chrome.windows.get(tab.windowId)
-			await chrome.tabs.update(tabId, { active: true })
-			if (win.state === "minimized") {
-				await chrome.windows.update(tab.windowId, { state: "normal" })
+			if (message.type === "close") {
+				await chrome.tabs.remove(tabId)
+			} else {
+				const tab = await chrome.tabs.get(tabId)
+				const win = await chrome.windows.get(tab.windowId)
+				await chrome.tabs.update(tabId, { active: true })
+				if (win.state === "minimized") {
+					await chrome.windows.update(tab.windowId, { state: "normal" })
+				}
+				await chrome.windows.update(tab.windowId, { focused: true })
 			}
-			await chrome.windows.update(tab.windowId, { focused: true })
 			result = { ok: true }
 		} catch (error) {
 			result = { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -252,7 +256,8 @@ async function handleHostMessage(message) {
 	}
 
 	if (requestId) {
-		await postNative({ type: "activateResult", requestId, ...result })
+		const type = message.type === "activate" ? "activateResult" : "tabResult"
+		await postNative({ type, requestId, ...result })
 	}
 }
 
