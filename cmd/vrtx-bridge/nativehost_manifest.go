@@ -10,8 +10,12 @@ import (
 const (
 	nativeHostName          = "com.vrtx.tabs"
 	nativeHostAllowedOrigin = "chrome-extension://jglipgbkeebjnhbngdckjffmfmcpaggd/"
-	nativeHostRegistryPath  = `Software\Google\Chrome\NativeMessagingHosts\` + nativeHostName
 )
+
+var nativeHostRegistryPaths = []string{
+	`Software\Microsoft\Edge\NativeMessagingHosts\` + nativeHostName,
+	`Software\Google\Chrome\NativeMessagingHosts\` + nativeHostName,
+}
 
 type nativeHostManifest struct {
 	Name           string   `json:"name"`
@@ -28,7 +32,7 @@ func nativeHostManifestPath(localAppData string) string {
 func newNativeHostManifest(executablePath string) nativeHostManifest {
 	return nativeHostManifest{
 		Name:           nativeHostName,
-		Description:    "VRTX Chrome 标签页桥接程序",
+		Description:    "VRTX 浏览器标签页桥接程序",
 		Path:           executablePath,
 		Type:           "stdio",
 		AllowedOrigins: []string{nativeHostAllowedOrigin},

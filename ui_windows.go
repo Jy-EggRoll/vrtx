@@ -129,17 +129,17 @@ func (s *appState) saveConfig() {
 }
 
 func (s *appState) removeBrowserBridge() {
-	s.status.Set("正在移除 Chrome 桥接注册…")
+	s.status.Set("正在移除浏览器桥接注册…")
 	go func() {
 		err := prepareBrowserBridgeRemoval()
 		s.app.Post(func() {
 			if err != nil {
-				logError("移除 Chrome 桥接注册失败：%v", err)
-				s.status.Set("移除 Chrome 桥接注册失败，请查看日志")
+				logError("移除浏览器桥接注册失败：%v", err)
+				s.status.Set("移除浏览器桥接注册失败，请查看日志")
 				return
 			}
-			logInfo("已移除 Chrome 桥接注册和临时标签页数据")
-			s.status.Set("已移除 Chrome 桥接注册；请在 chrome://extensions 中移除 VRTX Browser Tabs")
+			logInfo("已移除浏览器桥接注册和临时标签页数据")
+			s.status.Set("已移除浏览器桥接注册；请在 edge://extensions 或 chrome://extensions 中移除 VRTX Browser Tabs")
 		})
 	}()
 }
@@ -167,7 +167,7 @@ func rootView(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 						Style: core.Style{FlexGrow: 1, Gap: 2},
 						Children: []core.Node{
 							core.Text{Content: "VRTX", Style: core.Style{FontSize: 22, FontWeight: ui.Bold}},
-							core.Text{Content: "快速跳转 · Chrome 标签页 · 本地搜索", Style: core.Style{FontSize: 12}},
+							core.Text{Content: "快速跳转 · 浏览器标签页 · 本地搜索", Style: core.Style{FontSize: 12}},
 						},
 					},
 					navButton(cx, state, pageSettings, "设置"),
@@ -199,8 +199,8 @@ func rootView(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 				OnOpenChange: func(open bool, _ base.Reason) {
 					state.cleanupOpen.Set(open)
 				},
-				Title:       "移除 Chrome 桥接注册？",
-				Description: "将删除当前用户下的 Native Messaging Host 注册、清单和临时标签页数据，并停止正在运行的桥接进程。VRTX 下次启动会重新注册；如需彻底移除，请在 chrome://extensions 中同时移除 VRTX Browser Tabs。",
+				Title:       "移除浏览器桥接注册？",
+				Description: "将删除当前用户下的 Edge 与 Chrome Native Messaging Host 注册、清单和临时标签页数据，并停止正在运行的桥接进程。VRTX 下次启动会重新注册；如需彻底移除，请在 edge://extensions 或 chrome://extensions 中同时移除 VRTX Browser Tabs。",
 				Actions: []ui.AlertAction{
 					{Text: "取消", Role: core.AlertCancel},
 					{
@@ -337,22 +337,22 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 						},
 					},
 					ui.FormRow{
-						Title:  "Chrome 扩展",
+						Title:  "浏览器扩展",
 						Detail: state.extensionDir,
 						OnPress: func() {
 							if state.extensionDir == "" {
-								state.status.Set("未找到随应用分发的 Chrome 扩展目录")
+								state.status.Set("未找到随应用分发的浏览器扩展目录")
 								return
 							}
 							if err := openLocalPath(state.extensionDir); err != nil {
-								logError("打开 Chrome 扩展目录失败：%v", err)
-								state.status.Set("无法打开 Chrome 扩展目录")
+								logError("打开浏览器扩展目录失败：%v", err)
+								state.status.Set("无法打开浏览器扩展目录")
 							}
 						},
 					},
 					ui.FormRow{
-						Title:  "移除 Chrome 桥接注册",
-						Detail: "删除当前用户的 Native Messaging Host 注册、清单和临时标签页数据",
+						Title:  "移除浏览器桥接注册",
+						Detail: "删除当前用户下 Edge 与 Chrome 的 Native Messaging Host 注册、清单和临时标签页数据",
 						OnPress: func() {
 							state.cleanupOpen.Set(true)
 						},

@@ -12,13 +12,13 @@ import (
 const cleanupBridgeArg = "--cleanup-bridge"
 
 // handleMaintenanceCommand 在 NSGo 启动运行时之前处理安装器调用的维护参数。
-// NSGo 在卸载前调用本程序，此时桥接程序尚未删除，可以完成 Chrome 原生宿主注销。
+// NSGo 在卸载前调用本程序，此时桥接程序尚未删除，可以完成浏览器原生宿主注销。
 func handleMaintenanceCommand() bool {
 	for _, arg := range os.Args[1:] {
 		if arg == cleanupBridgeArg {
 			bridgeCleaned := true
 			if err := prepareBrowserBridgeRemoval(); err != nil {
-				logWarn("清理 Chrome 原生消息宿主失败：%v", err)
+				logWarn("清理浏览器原生消息宿主失败：%v", err)
 				bridgeCleaned = false
 			}
 			if detectAutoStart() == autostartOn {
@@ -27,7 +27,7 @@ func handleMaintenanceCommand() bool {
 				}
 			}
 			if bridgeCleaned {
-				logInfo("已注销 Chrome 原生消息宿主")
+				logInfo("已注销浏览器原生消息宿主")
 			}
 			return true
 		}
@@ -42,7 +42,7 @@ func bridgeExecutable() (string, error) {
 	}
 	path := filepath.Join(filepath.Dir(filepath.Clean(executable)), "vrtx-bridge.exe")
 	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("缺少 Chrome 桥接程序 %s：%w", path, err)
+		return "", fmt.Errorf("缺少浏览器桥接程序 %s：%w", path, err)
 	}
 	return path, nil
 }
@@ -60,14 +60,14 @@ func runBridgeCommand(command string) error {
 	return nil
 }
 
-// registerBrowserBridge 在应用每次启动时幂等注册原生消息宿主。NSGo 安装器没有
+// registerBrowserBridge 在应用每次启动时幂等注册浏览器原生消息宿主。NSGo 安装器没有
 // 安装后钩子，因此把注册放到应用启动阶段，卸载则通过 before_uninstall 注销。
 func registerBrowserBridge() {
 	if err := runBridgeCommand("register"); err != nil {
-		logWarn("注册 Chrome 原生消息宿主失败：%v", err)
+		logWarn("注册浏览器原生消息宿主失败：%v", err)
 		return
 	}
-	logDebug("Chrome 原生消息宿主已注册")
+	logDebug("浏览器原生消息宿主已注册")
 }
 
 func prepareBrowserBridgeRemoval() error {

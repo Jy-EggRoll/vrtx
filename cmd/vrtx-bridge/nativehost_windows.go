@@ -60,35 +60,40 @@ func registerNativeHost() error {
 		return fmt.Errorf("写入 Native Messaging Host 清单: %w", err)
 	}
 
-	key, _, err := registry.CreateKey(registry.CURRENT_USER, nativeHostRegistryPath, registry.WRITE)
-	if err == nil {
-		err = key.SetStringValue("", manifestPath)
-		_ = key.Close()
-	}
-	if err != nil {
-		if !manifestExisted {
-			_ = os.Remove(manifestPath)
+	for _, registryPath := range nativeHostRegistryPaths {
+		key, _, err := registry.CreateKey(registry.CURRENT_USER, registryPath, registry.WRITE)
+		if err == nil {
+			err = key.SetStringValue("", manifestPath)
+			_ = key.Close()
 		}
-		return fmt.Errorf("写入 Chrome Native Messaging Host 注册项: %w", err)
+		if err != nil {
+			if !manifestExisted {
+				_ = unregisterNativeHost()
+			}
+			return fmt.Errorf("写入浏览器 Native Messaging Host 注册项 %s: %w", registryPath, err)
+		}
 	}
 	return nil
 }
 
 func unregisterNativeHost() error {
-	err := registry.DeleteKey(registry.CURRENT_USER, nativeHostRegistryPath)
-	if err != nil && !errors.Is(err, registry.ErrNotExist) {
-		return fmt.Errorf("删除 Chrome Native Messaging Host 注册项: %w", err)
+	var cleanupErrors []error
+	for _, registryPath := range nativeHostRegistryPaths {
+		err := registry.DeleteKey(registry.CURRENT_USER, registryPath)
+		if err != nil && !errors.Is(err, registry.ErrNotExist) {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("删除浏览器 Native Messaging Host 注册项 %s: %w", registryPath, err))
+		}
 	}
 	localAppData, err := currentLocalAppData()
 	if err != nil {
-		return err
+		return errors.Join(append(cleanupErrors, err)...)
 	}
 	manifestPath := nativeHostManifestPath(localAppData)
 	if err := os.Remove(manifestPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("删除 Native Messaging Host 清单: %w", err)
+		cleanupErrors = append(cleanupErrors, fmt.Errorf("删除 Native Messaging Host 清单: %w", err))
 	}
 	_ = os.Remove(filepath.Dir(manifestPath))
-	return nil
+	return errors.Join(cleanupErrors...)
 }
 
 func cleanupNativeHost() error {

@@ -148,7 +148,7 @@ func main() {
 				os.Exit(2)
 			}
 			if err := registerNativeHost(); err != nil {
-				log.Printf("注册 Chrome Native Messaging Host 失败: %v", err)
+				log.Printf("注册浏览器 Native Messaging Host 失败: %v", err)
 				os.Exit(1)
 			}
 		case "unregister":
@@ -157,7 +157,7 @@ func main() {
 				os.Exit(2)
 			}
 			if err := unregisterNativeHost(); err != nil {
-				log.Printf("注销 Chrome Native Messaging Host 失败: %v", err)
+				log.Printf("注销浏览器 Native Messaging Host 失败: %v", err)
 				os.Exit(1)
 			}
 		case "cleanup", "prepare-update":

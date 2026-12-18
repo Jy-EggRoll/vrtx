@@ -60,3 +60,13 @@ func TestNativeHostManifestPathStaysUnderLocalVRTX(t *testing.T) {
 		t.Fatalf("清单路径错误: %q", path)
 	}
 }
+
+func TestNativeHostRegistersSupportedBrowsers(t *testing.T) {
+	want := []string{
+		`Software\Microsoft\Edge\NativeMessagingHosts\com.vrtx.tabs`,
+		`Software\Google\Chrome\NativeMessagingHosts\com.vrtx.tabs`,
+	}
+	if strings.Join(nativeHostRegistryPaths, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("浏览器注册路径 = %v，期望 %v", nativeHostRegistryPaths, want)
+	}
+}
