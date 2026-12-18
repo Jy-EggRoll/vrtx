@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// 配置文件名：与 exe 同目录的 vrtx.json
+// 配置文件名。目录由 NSGo 分配，不再依赖可执行文件所在目录是否可写。
 const configFileName = "vrtx.json"
 
 // 轮询间隔的合法范围（秒）
@@ -64,7 +64,7 @@ func (c *Config) sanitize() {
 	}
 
 	// 日志级别写成非法值时回退默认级别。落盘前统一规范化大小写，
-	// 否则手工写成 "INFO" 会让网页面板的下拉框一项都选不中
+	// 否则手工写成 "INFO" 会让设置页的下拉框一项都选不中
 	if lv, ok := parseLevel(c.LogLevel); ok {
 		c.LogLevel = string(lv)
 	} else {
@@ -85,16 +85,35 @@ var (
 // current 返回当前生效配置的快照指针
 func current() *Config { return cfgPtr.Load() }
 
-// initConfig 定位 exe 同目录的 vrtx.json 并加载；不存在则创建默认配置
-func initConfig() {
-	dir, err := os.Executable()
-	if err != nil {
-		logWarn("无法定位可执行文件，配置文件将放在工作目录：%v", err)
-		dir = "."
+// initConfig 从 NSGo 分配的用户配置目录加载 vrtx.json；不存在时创建默认配置。
+// 旧版本把配置放在 exe 同目录，首次启动新布局时迁移一次，避免升级后设置丢失。
+func initConfig(dir string) {
+	if dir == "" {
+		executable, err := os.Executable()
+		if err != nil {
+			logWarn("无法定位可执行文件，配置文件将放在工作目录：%v", err)
+			dir = "."
+		} else {
+			dir = filepath.Dir(filepath.Clean(executable))
+		}
 	}
-	configPath = filepath.Join(filepath.Dir(filepath.Clean(dir)), configFileName)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		logWarn("无法创建配置目录 %s：%v", dir, err)
+	}
+	configPath = filepath.Join(dir, configFileName)
 
 	cfg := loadConfigFile(configPath)
+	if _, err := os.Stat(configPath); os.IsNotExist(err) {
+		if executable, exeErr := os.Executable(); exeErr == nil {
+			legacyPath := filepath.Join(filepath.Dir(filepath.Clean(executable)), configFileName)
+			if legacyPath != configPath {
+				if _, legacyErr := os.Stat(legacyPath); legacyErr == nil {
+					cfg = loadConfigFile(legacyPath)
+					logInfo("已从旧位置迁移配置：%s", legacyPath)
+				}
+			}
+		}
+	}
 	cfgPtr.Store(cfg)
 
 	// 启动即落盘：首跑生成默认文件；老文件补齐缺失字段并规范化
@@ -144,33 +163,17 @@ func saveConfig(c *Config) error {
 	return os.Rename(tmp, configPath)
 }
 
-// updateConfig 应用新配置：先落盘再换指针；落盘失败仅告警，运行时照常生效
+// updateConfig 应用新配置并返回落盘结果。即使写盘失败，本次运行仍使用新配置，
+// 让用户可以立即验证设置，再由界面明确提示保存失败。
 func updateConfig(c *Config) error {
 	c.sanitize()
-	if err := saveConfig(c); err != nil {
-		logWarn("保存配置文件失败（本次运行仍生效）：%v", err)
-	}
+	saveErr := saveConfig(c)
 	cfgPtr.Store(c)
 
 	// 日志级别允许热更新：面板保存后立即生效，无需重启
 	setLogLevel(c.LogLevel)
-	return nil
+	return saveErr
 }
 
 // modifiedFields 对比当前值与默认值，返回每个配置项是否被修改过。
 // 键为扁平路径（如 "extract.bookmarks"），供网页面板渲染修改标记。
-func modifiedFields(cur, def *Config) map[string]bool {
-	m := map[string]bool{
-		"interval_seconds":  cur.IntervalSeconds != def.IntervalSeconds,
-		"watch":             cur.Watch != def.Watch,
-		"ahk":               cur.AHK != def.AHK,
-		"log_level":         cur.LogLevel != def.LogLevel,
-		"extract.bookmarks": cur.Extract.Bookmarks != def.Extract.Bookmarks,
-		"extract.software":  cur.Extract.Software != def.Extract.Software,
-		"extract.system":    cur.Extract.System != def.Extract.System,
-		"extract.drives":    cur.Extract.Drives != def.Extract.Drives,
-		"extract.recent":    cur.Extract.Recent != def.Extract.Recent,
-		"extract.office":    cur.Extract.Office != def.Extract.Office,
-	}
-	return m
-}

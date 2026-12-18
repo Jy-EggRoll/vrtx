@@ -69,7 +69,7 @@ func statModTimes(paths []string) map[string]time.Time {
 }
 
 // syncConfig 对比当前配置快照与监控状态，应用可热更的变更：
-// 轮询间隔调整、类别启停（均由网页面板保存触发）。
+// 轮询间隔调整、类别启停（均由原生设置页保存触发）。
 // 运行中直接修改 vrtx.json 不会被感知——文件仅在启动时加载一次。
 func syncConfig(st *watchState) {
 	cfg := current()
@@ -133,7 +133,7 @@ func startWatch(ctx context.Context) {
 
 	logInfo("监控已启动，轮询间隔 %v", st.interval)
 	if !cfg.Watch {
-		logInfo("监控模式当前为关闭状态，可在网页设置中开启")
+		logInfo("监控模式当前为关闭状态，可在设置中开启")
 	}
 
 	for {

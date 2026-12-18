@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// logLevel 是日志级别，网页控制台据此为每条日志着色。
+// logLevel 是日志级别，原生日志页据此为每条日志着色。
 //
 // 级别的语义边界（新增调用点时按此选择，不要随手挑一个）：
 //   - trace：逐个文件的操作明细，例如复制了哪个快捷方式、生成了哪个书签
@@ -43,7 +43,6 @@ const (
 const defaultLogLevel = levelInfo
 
 // levelRanks 把级别映射为可比较的序号，用于阈值过滤。
-// web/console.html 的 RANK 表必须与这里一致，改动时两处同步。
 var levelRanks = map[logLevel]int{
 	levelTrace: 0,
 	levelDebug: 1,
@@ -63,20 +62,22 @@ func parseLevel(s string) (logLevel, bool) {
 	return lv, true
 }
 
-// logEntry 是结构化日志条目，同时供网页控制台着色与内存环形缓冲使用
+// logEntry 是结构化日志条目，供原生日志页显示。
 type logEntry struct {
 	Level logLevel
 	Time  time.Time
 	Msg   string
+	Seq   uint64
 }
 
 // logRing 是线程安全、有界的内存日志环形缓冲；超出容量时丢弃最旧条目，避免溢出。
-// 同时维护一组订阅者通道，新日志会实时广播给订阅者（供网页控制台 SSE 使用）。
+// 同时维护一组订阅者通道，新日志会实时广播给原生日志页。
 // 字段名用 size 而不是 cap，避免遮蔽内建函数 cap 造成阅读时的歧义。
 type logRing struct {
 	mu   sync.Mutex
 	buf  []logEntry
 	size int
+	next uint64
 	subs map[chan logEntry]struct{}
 }
 
@@ -88,6 +89,8 @@ func newLogRing(size int) *logRing {
 func (r *logRing) append(e logEntry) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.next++
+	e.Seq = r.next
 	r.buf = append(r.buf, e)
 	if len(r.buf) > r.size {
 		r.buf = r.buf[len(r.buf)-r.size:]
@@ -101,7 +104,7 @@ func (r *logRing) append(e logEntry) {
 	}
 }
 
-// snapshot 返回当前缓冲的副本，供网页控制台首屏渲染
+// snapshot 返回当前缓冲的副本，供原生日志页首屏渲染。
 func (r *logRing) snapshot() []logEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -124,7 +127,7 @@ func (r *logRing) subscribe() (chan logEntry, func()) {
 	return ch, unsub
 }
 
-// ring 是全局日志缓冲，网页控制台读取它；
+// ring 是全局日志缓冲，原生日志页读取它；
 // 容量 1000 条，满了就丢弃最旧条目，不会无限增长。
 // 注意它与落盘日志的范围并不完全相同：文件保留全部（直到轮转），
 // 这里只保留最近 1000 条，所以排查很久以前的问题要看文件。
@@ -155,14 +158,14 @@ var (
 	logFileMu sync.Mutex
 
 	// logThreshold 保存当前生效的输出阈值（logLevel）。
-	// 用 atomic.Value 是因为网页设置面板可以在任意时刻改它，
+	// 用 atomic.Value 是因为设置页可以在任意时刻改它，
 	// 而各个 goroutine 正在同时读它。
 	logThreshold atomic.Value
 )
 
 // stdLogWriter 把依赖库经标准库 log 打印的内容转进本程序的日志体系。
 // windowsgui 构建的进程没有控制台，标准库 log 默认写 stderr，那里没有
-// 接收方，systray 初始化失败的原因就是这样丢掉的。
+// 接收方，依赖库初始化失败的原因就是这样丢掉的。
 type stdLogWriter struct{}
 
 // Write 去掉标准库 log 自动附加的换行与首尾空白后转发；空行直接丢弃，
@@ -216,7 +219,7 @@ func initLog() {
 }
 
 // setLogLevel 应用配置中的日志级别；非法值回退为默认级别。
-// 调用方是网页面板的保存动作与启动时的配置加载，两者都要求“立即生效”。
+// 调用方是设置页的保存动作与启动时的配置加载，两者都要求“立即生效”。
 func setLogLevel(s string) {
 	lv, ok := parseLevel(s)
 	if !ok {
@@ -234,8 +237,7 @@ func currentLogLevel() logLevel {
 }
 
 // logAt 是所有日志函数的唯一出口：先按阈值过滤，再同时写入内存缓冲与文件。
-// 因为过滤发生在写入之前，所以提高级别会同时减少文件与网页控制台的内容，
-// 控制台里的“全部”实际含义是“不低于当前级别”。
+// 因为过滤发生在写入之前，所以提高级别会同时减少文件与原生日志页的内容。
 //
 // skip 传给 runtime.Caller，用来定位调用点，各 logXxx 固定传 3。调用链是
 // logXxx → logAt → writeLogFile，而 runtime.Caller 在 writeLogFile 内部调用，
