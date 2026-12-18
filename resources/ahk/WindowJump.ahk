@@ -172,7 +172,7 @@ SearchBrowserTabs(query) {
     if !DirExist(BrowserTabsDir)
         return results
     searchLower := StrLower(query)
-    loop files, BrowserTabsDir "\*\tabs.tsv", "F"
+    loop files, BrowserTabsDir "\tabs.tsv", "FR"
     {
         file := 0
         content := ""
