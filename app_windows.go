@@ -44,13 +44,17 @@ func runApplication(app *core.Scope) {
 	}
 	logDebug("VRTX 输出目录：%s", outputDir)
 
-	registerBrowserBridge()
+	if err := registerBrowserBridge(); err != nil {
+		logWarn("%v", err)
+	} else {
+		logInfo("浏览器原生消息宿主已注册")
+	}
 
 	ctx, cancel := context.WithCancel(app.Context())
 	state := newAppState(app)
 	state.startLogUpdates(ctx)
 	nsgo.SetMainView(app, func(cx *core.Scope) core.Node {
-		applyMainWindowIcon(cx)
+		cx.Effect(func() { applyMainWindowIcon(cx) })
 		return rootView(cx, app, state)
 	})
 

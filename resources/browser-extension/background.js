@@ -61,7 +61,10 @@ function ensureConnection() {
 		})
 		port.onDisconnect.addListener(() => {
 			disconnected = true
-			void chrome.runtime.lastError
+			const error = chrome.runtime.lastError
+			if (error) {
+				console.error("VRTX 浏览器桥接不可用:", error.message)
+			}
 			if (nativePort === port) {
 				nativePort = null
 				sentIcons = new Set()
@@ -86,7 +89,8 @@ function ensureConnection() {
 			throw error
 		}
 		return port
-	})().catch(() => {
+	})().catch((error) => {
+		console.error("VRTX 无法连接浏览器桥接:", error)
 		scheduleReconnect()
 		return null
 	}).finally(() => {

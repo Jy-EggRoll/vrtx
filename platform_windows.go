@@ -62,12 +62,11 @@ func runBridgeCommand(command string) error {
 
 // registerBrowserBridge 在应用每次启动时幂等注册浏览器原生消息宿主。NSGo 安装器没有
 // 安装后钩子，因此把注册放到应用启动阶段，卸载则通过 before_uninstall 注销。
-func registerBrowserBridge() {
+func registerBrowserBridge() error {
 	if err := runBridgeCommand("register"); err != nil {
-		logWarn("注册浏览器原生消息宿主失败：%v", err)
-		return
+		return fmt.Errorf("注册浏览器原生消息宿主失败：%w", err)
 	}
-	logDebug("浏览器原生消息宿主已注册")
+	return nil
 }
 
 func prepareBrowserBridgeRemoval() error {

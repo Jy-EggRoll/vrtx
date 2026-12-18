@@ -147,6 +147,22 @@ func (s *appState) removeBrowserBridge() {
 	}()
 }
 
+func (s *appState) reconnectBrowserBridge() {
+	s.status.Set("正在注册浏览器桥接…")
+	go func() {
+		err := registerBrowserBridge()
+		s.app.Post(func() {
+			if err != nil {
+				logWarn("%v", err)
+				s.status.Set("注册浏览器桥接失败，请查看日志")
+				return
+			}
+			logInfo("已重新注册浏览器桥接")
+			s.status.Set("已注册浏览器桥接；请在 Edge 的扩展页重新加载 VRTX Browser Tabs")
+		})
+	}()
+}
+
 func rootView(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 	return core.View{
 		Style: core.Style{
@@ -351,6 +367,13 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 								logError("打开浏览器扩展目录失败：%v", err)
 								state.status.Set("无法打开浏览器扩展目录")
 							}
+						},
+					},
+					ui.FormRow{
+						Title:  "重新注册浏览器桥接",
+						Detail: "写入当前用户下 Edge 与 Chrome 的 Native Messaging Host 注册",
+						OnPress: func() {
+							state.reconnectBrowserBridge()
 						},
 					},
 					ui.FormRow{
