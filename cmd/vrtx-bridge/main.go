@@ -125,8 +125,15 @@ type readPacket struct {
 	err  error
 }
 
+func isNativeHostLaunch(args []string) bool {
+	if len(args) == 0 || args[0] != nativeHostAllowedOrigin {
+		return false
+	}
+	return len(args) == 1 || (len(args) == 2 && strings.HasPrefix(args[1], "--parent-window="))
+}
+
 func main() {
-	if len(os.Args) > 1 {
+	if len(os.Args) > 1 && !isNativeHostLaunch(os.Args[1:]) {
 		switch os.Args[1] {
 		case "activate":
 			if len(os.Args) != 4 {

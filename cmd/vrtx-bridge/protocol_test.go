@@ -83,3 +83,15 @@ func TestActivationBrokerMatchesResult(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNativeHostLaunchArguments(t *testing.T) {
+	if !isNativeHostLaunch([]string{nativeHostAllowedOrigin}) {
+		t.Fatal("应识别浏览器传入的扩展来源")
+	}
+	if !isNativeHostLaunch([]string{nativeHostAllowedOrigin, "--parent-window=0"}) {
+		t.Fatal("应识别浏览器传入的父窗口参数")
+	}
+	if isNativeHostLaunch([]string{"chrome-extension://other/"}) {
+		t.Fatal("不应接受未授权的扩展来源")
+	}
+}
