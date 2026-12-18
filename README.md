@@ -39,6 +39,29 @@ VRTX 是一个 Windows 常驻工具，以**极低资源占用**提供全局快�
 - **Chrome 标签页与图标**：无界面 Manifest V3 扩展通过 Native Messaging 把标签页和 favicon 提供给 VRTX
 - **NSGo 自动更新**：原生设置页可检查更新、查看下载进度并安装重启，NSGo 安装版会验证更新清单与安装包签名；多文件便携版只打开下载页，不原地替换文件
 
+## 安装
+
+### NSGo 安装版
+
+在 PowerShell 中执行以下命令，脚本会识别 x64 或 ARM64，下载安装包与 `.sha256` 校验文件，验证 SHA-256 后静默安装：
+
+```powershell
+irm https://github.com/Jy-EggRoll/vrtx/releases/latest/download/install.ps1 | iex
+```
+
+安装指定版本时，先设置版本号，再运行同一个脚本：
+
+```powershell
+$env:VRTX_VERSION = '1.3.0'
+irm https://github.com/Jy-EggRoll/vrtx/releases/latest/download/install.ps1 | iex
+```
+
+也可以从 [GitHub Releases](https://github.com/Jy-EggRoll/vrtx/releases/latest) 手动下载对应的 `vrtx-<版本>-windows-x64-setup.exe` 或 `vrtx-<版本>-windows-arm64-setup.exe` 并运行。NSGo 安装版可在原生设置页中检查和安装签名更新。
+
+### 便携版
+
+从 [GitHub Releases](https://github.com/Jy-EggRoll/vrtx/releases/latest) 下载 `vrtx-windows-amd64.zip` 或 `vrtx-windows-arm64.zip`，解压到可写目录后启动 `VRTX.exe`。便携版不执行原地自更新；设置页发现新版本时会打开下载页。
+
 ## 快速开始
 
 1. 运行 NSGo 安装包或解压便携包并启动 `VRTX.exe`，托盘区出现图标
