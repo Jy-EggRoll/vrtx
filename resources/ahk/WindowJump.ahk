@@ -408,7 +408,7 @@ WindowJump(pinyinPartialMatch := "") {
             }
             MyGui["SearchInput"].Value := ""
             MyGui["SearchInput"].Focus()
-            RefreshAllWindows(MyGui["ResultList"], hIL, iconCache)
+            UpdateSearch(MyGui["SearchInput"], MyGui["ResultList"], hIL)
             ; 复用的旧窗口可能仍是上一块屏上的大小，区域也要一并校正
             ShowOverlay(MyGui, layout)
             return
@@ -437,7 +437,7 @@ WindowJump(pinyinPartialMatch := "") {
         ResultList.ModifyCol(6, 0)
         ResultList.ModifyCol(7, 0)
 
-        RefreshAllWindows(ResultList, hIL, iconCache)
+        UpdateSearch(EditBox, ResultList, hIL)
 
         EditBox.OnEvent("Change", (obj, *) => ScheduleSearch(obj, MyGui["ResultList"], hIL))
         ResultList.OnEvent("DoubleClick", (obj, row) => ActivateWin(obj, row))
@@ -576,7 +576,7 @@ UpdateSearch(EditObj, LV, hIL) {
                 i--
             }
         }
-        maxShow := Min(results.Length, 30)
+        maxShow := (rawInput = "") ? results.Length : Min(results.Length, 30)
         loop maxShow {
             res := results[A_Index]
             iconIdx := 1
@@ -636,33 +636,6 @@ CheckWinFocus(guiObj) {
     }
     if !WinActive("ahk_id " . guiObj.Hwnd) {
         guiObj.Hide()
-    }
-}
-
-RefreshAllWindows(LV, hIL, iconCache) {
-    LV.Delete()
-    windowCount := 0
-    bak_DetectHiddenWindows := A_DetectHiddenWindows
-    A_DetectHiddenWindows := true
-    for hwnd in WinGetList() {
-        try {
-            if (IsValidWindow(hwnd)) {
-                desktopNum := VD.getDesktopNumOfWindow("ahk_id " . hwnd)
-                if (desktopNum < 1) {
-                    continue
-                }
-                desktopInfo := " [" . VD.getNameFromDesktopNum(desktopNum) . "]"
-                title := WinGetTitle(hwnd)
-                process := WinGetProcessName(hwnd)
-                iconIdx := GetIconIndexByProcess(process, hIL, iconCache)
-                LV.Add("Icon" . iconIdx, desktopInfo . " [" . process . "] " . title, hwnd)
-                windowCount++
-            }
-        }
-    }
-    A_DetectHiddenWindows := bak_DetectHiddenWindows
-    if (LV.GetCount() > 0) {
-        LV.Modify(1, "Select Focus")
     }
 }
 
