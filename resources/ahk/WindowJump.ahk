@@ -143,7 +143,7 @@ SearchVRTXCategory(query, category, label, adminOnly := false) {
             if (adminOnly) {
                 results.Push({
                     score: score,
-                    text: "[管理员]" . label . " " . name,
+                    text: " [管理员]" . label . " " . name,
                     hwnd: fullPath,
                     isShortcut: true,
                     isAdmin: true,
@@ -153,7 +153,7 @@ SearchVRTXCategory(query, category, label, adminOnly := false) {
             } else {
                 results.Push({
                     score: score,
-                    text: label . " " . name,
+                    text: " " . label . " " . name,
                     hwnd: fullPath,
                     isShortcut: true,
                     isAdmin: false,
@@ -207,7 +207,7 @@ SearchBrowserTabs(query) {
                     host := match[1]
                 results.Push({
                     score: score,
-                    text: WindowJumpBrowserTabLabel . " " . title . " — " . host,
+                    text: " " . WindowJumpBrowserTabLabel . " " . title . " — " . host,
                     hwnd: "",
                     isShortcut: false,
                     isAdmin: false,
