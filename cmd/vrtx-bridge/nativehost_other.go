@@ -12,6 +12,6 @@ func unregisterNativeHost() error {
 	return errors.New("Native Messaging Host 注销仅支持 Windows")
 }
 
-func prepareBridgeUpdate() error {
-	return errors.New("Native Messaging Host 更新准备仅支持 Windows")
+func cleanupNativeHost() error {
+	return errors.New("Native Messaging Host 清理仅支持 Windows")
 }

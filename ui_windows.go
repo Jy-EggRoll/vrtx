@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -27,6 +28,7 @@ type appState struct {
 	status       *core.Signal[string]
 	autoStart    *core.Signal[bool]
 	config       *core.Signal[Config]
+	cleanupOpen  *core.Signal[bool]
 	extensionDir string
 }
 
@@ -41,6 +43,7 @@ func newAppState(app *core.Scope) *appState {
 		status:       core.NewSignal(app, ""),
 		autoStart:    core.NewSignal(app, detectAutoStart() == autostartOn),
 		config:       core.NewSignal(app, *current()),
+		cleanupOpen:  core.NewSignal(app, false),
 		extensionDir: extensionDir,
 	}
 }
@@ -125,6 +128,22 @@ func (s *appState) saveConfig() {
 	logInfo("设置已保存并应用")
 }
 
+func (s *appState) removeBrowserBridge() {
+	s.status.Set("正在移除 Chrome 桥接注册…")
+	go func() {
+		err := prepareBrowserBridgeRemoval()
+		s.app.Post(func() {
+			if err != nil {
+				logError("移除 Chrome 桥接注册失败：%v", err)
+				s.status.Set("移除 Chrome 桥接注册失败，请查看日志")
+				return
+			}
+			logInfo("已移除 Chrome 桥接注册和临时标签页数据")
+			s.status.Set("已移除 Chrome 桥接注册；请在 chrome://extensions 中移除 VRTX Browser Tabs")
+		})
+	}()
+}
+
 func rootView(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 	return core.View{
 		Style: core.Style{
@@ -174,6 +193,25 @@ func rootView(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 				When: func() bool { return state.page.Get() == pageLogs },
 				Then: func(cx *core.Scope) core.Node { return logsPage(cx, app, state) },
 				Else: func(cx *core.Scope) core.Node { return settingsPage(cx, app, state) },
+			},
+			ui.AlertDialog{
+				Open: state.cleanupOpen.Get,
+				OnOpenChange: func(open bool, _ base.Reason) {
+					state.cleanupOpen.Set(open)
+				},
+				Title:       "移除 Chrome 桥接注册？",
+				Description: "将删除当前用户下的 Native Messaging Host 注册、清单和临时标签页数据，并停止正在运行的桥接进程。VRTX 下次启动会重新注册；如需彻底移除，请在 chrome://extensions 中同时移除 VRTX Browser Tabs。",
+				Actions: []ui.AlertAction{
+					{Text: "取消", Role: core.AlertCancel},
+					{
+						Text:    "移除注册",
+						Variant: ui.ButtonDanger,
+						Role:    core.AlertDestructive,
+						OnPress: state.removeBrowserBridge,
+						TestID:  "remove-browser-bridge",
+					},
+				},
+				TestID: "remove-browser-bridge-dialog",
 			},
 		},
 	}
@@ -310,6 +348,13 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 								logError("打开 Chrome 扩展目录失败：%v", err)
 								state.status.Set("无法打开 Chrome 扩展目录")
 							}
+						},
+					},
+					ui.FormRow{
+						Title:  "移除 Chrome 桥接注册",
+						Detail: "删除当前用户的 Native Messaging Host 注册、清单和临时标签页数据",
+						OnPress: func() {
+							state.cleanupOpen.Set(true)
 						},
 					},
 				},

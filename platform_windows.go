@@ -71,9 +71,9 @@ func registerBrowserBridge() {
 }
 
 func prepareBrowserBridgeRemoval() error {
-	// prepare-update 会先注销 Native Messaging Host，再停止正在运行的桥接实例。
+	// cleanup 会注销 Native Messaging Host、停止桥接实例并移除临时标签页数据。
 	// 停止实例可以避免 NSGo 卸载器随后删除 vrtx-bridge.exe 时遇到文件占用。
-	return runBridgeCommand("prepare-update")
+	return runBridgeCommand("cleanup")
 }
 
 func openLocalPath(path string) error {

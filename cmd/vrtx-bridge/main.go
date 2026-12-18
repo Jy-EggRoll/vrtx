@@ -160,13 +160,13 @@ func main() {
 				log.Printf("注销 Chrome Native Messaging Host 失败: %v", err)
 				os.Exit(1)
 			}
-		case "prepare-update":
+		case "cleanup", "prepare-update":
 			if len(os.Args) != 2 {
-				log.Print("用法: vrtx-bridge prepare-update")
+				log.Print("用法: vrtx-bridge cleanup")
 				os.Exit(2)
 			}
-			if err := prepareBridgeUpdate(); err != nil {
-				log.Printf("准备更新桥接程序失败: %v", err)
+			if err := cleanupNativeHost(); err != nil {
+				log.Printf("清理桥接程序失败: %v", err)
 				os.Exit(1)
 			}
 		default:

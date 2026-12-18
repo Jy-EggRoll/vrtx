@@ -83,13 +83,15 @@ func unregisterNativeHost() error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(nativeHostManifestPath(localAppData)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	manifestPath := nativeHostManifestPath(localAppData)
+	if err := os.Remove(manifestPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("删除 Native Messaging Host 清单: %w", err)
 	}
+	_ = os.Remove(filepath.Dir(manifestPath))
 	return nil
 }
 
-func prepareBridgeUpdate() error {
+func cleanupNativeHost() error {
 	if err := unregisterNativeHost(); err != nil {
 		return err
 	}
@@ -97,5 +99,8 @@ func prepareBridgeUpdate() error {
 	if err != nil {
 		return err
 	}
-	return stopBridgeInstances(root)
+	if err := stopBridgeInstances(root); err != nil {
+		return err
+	}
+	return os.RemoveAll(root)
 }

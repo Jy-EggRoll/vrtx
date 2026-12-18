@@ -12,8 +12,11 @@ VRTX 每次启动时都会幂等注册同目录的本地桥接程序。打开 `c
 
 ```powershell
 .\vrtx-bridge.exe register
+.\vrtx-bridge.exe cleanup
 ```
 
 注册只写入当前用户的 Chrome 配置，不需要管理员权限。移动便携版目录后重新启动 VRTX 即可更新注册；卸载安装版时由 NSGo 在清理阶段自动注销。
+
+`cleanup` 会删除当前用户的 Native Messaging Host 注册项与清单，停止已连接的桥接进程，并删除临时标签页数据。便携版也可以在设置页确认执行同样的清理。Chrome 保存的扩展记录需要在该浏览器的 `chrome://extensions` 中移除；VRTX 下次启动会重新注册桥接程序，彻底移除时应先完成扩展清理，再删除便携目录。
 
 VRTX 更新后，如果浏览器仍在使用旧扩展文件，请在 `chrome://extensions` 中点击该扩展的“重新加载”。
