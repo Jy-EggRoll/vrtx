@@ -64,6 +64,9 @@ func (s *appState) startLogUpdates(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case entry := <-ch:
+				if s.page.Get() != pageLogs {
+					continue
+				}
 				s.app.Post(func() {
 					currentEntries := s.logs.Get()
 					next := make([]logEntry, 0, min(limit, len(currentEntries)+1))

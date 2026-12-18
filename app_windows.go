@@ -10,7 +10,6 @@ import (
 	"github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/updater"
 )
 
@@ -51,6 +50,7 @@ func runApplication(app *core.Scope) {
 	state := newAppState(app)
 	state.startLogUpdates(ctx)
 	nsgo.SetMainView(app, func(cx *core.Scope) core.Node {
+		applyMainWindowIcon(cx)
 		return rootView(cx, app, state)
 	})
 
@@ -64,25 +64,7 @@ func runApplication(app *core.Scope) {
 
 	desktop.NewTray(app, desktop.TrayOptions{
 		Tooltip: "VRTX 运行中",
-		Width:   24,
-		View: func(cx *core.Scope) core.Node {
-			color := core.RGB(0xffffff)
-			if !cx.Dark() {
-				color = core.RGB(0x171717)
-			}
-			return core.View{
-				Style: core.Style{
-					Width:          core.Pt(22),
-					Height:         core.Pt(22),
-					AlignItems:     core.AlignCenter,
-					JustifyContent: core.JustifyCenter,
-				},
-				Children: []core.Node{core.Icon{
-					SVG:   lucide.Command(),
-					Style: core.Style{Width: core.Pt(17), Height: core.Pt(17), Color: color},
-				}},
-			}
-		},
+		Icon:    appIconPNG,
 		OnClick: func() { state.openPage(app, "settings") },
 		Menu: func() []desktop.MenuItem {
 			return []desktop.MenuItem{
