@@ -125,6 +125,16 @@ func rebuildSubdir(outDir, name string) {
 	os.RemoveAll(filepath.Join(outDir, name))
 }
 
+// clearSearchOutput 只清理可重新生成的搜索输出，保留同一临时根目录下的桥接会话。
+func clearSearchOutput(outDir string) error {
+	for _, name := range []string{"Bookmarks", "Shortcuts"} {
+		if err := os.RemoveAll(filepath.Join(outDir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // startWatch 监控主循环：每个 tick 先同步配置（热生效），再按当前配置做变更检测。
 func startWatch(ctx context.Context) {
 	cfg := current()
@@ -261,11 +271,11 @@ func runFullExtract(dir string) {
 	}
 }
 
-// cleanAndRebuild 清空输出目录并按当前配置立即重建。
+// cleanAndRebuild 清空搜索输出并按当前配置立即重建。
 func cleanAndRebuild() {
 	dir := getOutputDir()
-	logInfo("正在清理输出目录：%s", dir)
-	if err := os.RemoveAll(dir); err != nil {
+	logInfo("正在清理搜索输出：%s", dir)
+	if err := clearSearchOutput(dir); err != nil {
 		logError("清理失败，已中止：%v", err)
 		return
 	}

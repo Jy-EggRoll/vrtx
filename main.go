@@ -45,16 +45,7 @@ func updatePolicy(origin updater.Origin) updater.Action {
 	return updater.DefaultPolicy(origin)
 }
 
-// getOutputDir 按 TEMP → TMP → AppData\Local\Temp 优先级回退，并在其下使用 VRTX
-// 子目录。该目录是 AHK 读取的临时生成结果，不属于需要长期保存的应用数据。
+// getOutputDir 返回系统临时目录下的 VRTX 根目录，供搜索结果和桥接快照共用。
 func getOutputDir() string {
-	tempDir := os.Getenv("TEMP")
-	if tempDir == "" {
-		tempDir = os.Getenv("TMP")
-	}
-	if tempDir == "" {
-		homeDir, _ := os.UserHomeDir()
-		tempDir = filepath.Join(homeDir, "AppData", "Local", "Temp")
-	}
-	return filepath.Join(tempDir, "VRTX")
+	return filepath.Join(os.TempDir(), "VRTX")
 }

@@ -37,8 +37,8 @@ func runApplication(app *core.Scope) {
 		Version, BuildTime, os.Getpid(), currentLogLevel())
 
 	outputDir := getOutputDir()
-	if err := os.RemoveAll(outputDir); err != nil {
-		logWarn("启动时清理输出目录失败：%v", err)
+	if err := clearSearchOutput(outputDir); err != nil {
+		logWarn("启动时清理搜索输出失败：%v", err)
 	}
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		logFatal("无法创建输出目录：%v", err)
@@ -107,8 +107,8 @@ func runApplication(app *core.Scope) {
 		cancel()
 		logInfo("VRTX 开始退出，PID %d", os.Getpid())
 		if !core.Restarting() {
-			if err := os.RemoveAll(getOutputDir()); err != nil {
-				logWarn("退出时清理输出目录失败：%v", err)
+			if err := clearSearchOutput(getOutputDir()); err != nil {
+				logWarn("退出时清理搜索输出失败：%v", err)
 			}
 		}
 	})
@@ -132,8 +132,8 @@ func runApplication(app *core.Scope) {
 
 func quitAndCleanup(app *core.Scope, cancel context.CancelFunc) {
 	cancel()
-	if err := os.RemoveAll(getOutputDir()); err != nil {
-		logWarn("退出前清理输出目录失败：%v", err)
+	if err := clearSearchOutput(getOutputDir()); err != nil {
+		logWarn("退出前清理搜索输出失败：%v", err)
 	}
 	app.Quit()
 }

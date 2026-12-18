@@ -21,14 +21,11 @@ const (
 )
 
 func snapshotRoot() (string, error) {
-	if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" {
-		return filepath.Join(local, "VRTX", "browser-tabs"), nil
+	tempDir := strings.TrimSpace(os.TempDir())
+	if tempDir == "" {
+		return "", errors.New("系统临时目录不可用")
 	}
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(cache, "VRTX", "browser-tabs"), nil
+	return filepath.Join(tempDir, "VRTX", "browser-tabs"), nil
 }
 
 func webOrigin(value string) (string, bool) {
