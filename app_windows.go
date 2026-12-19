@@ -64,6 +64,7 @@ func runApplication(app *core.Scope) {
 			mainWindow.Hide()
 		})
 	}
+	app.Effect(func() { state.syncLogActivity(app) })
 
 	desktop.NewTray(app, desktop.TrayOptions{
 		Tooltip: "VRTX 运行中",

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -25,6 +26,7 @@ type appState struct {
 	app           *core.Scope
 	page          *core.Signal[string]
 	logs          *core.Signal[[]logEntry]
+	logActive     atomic.Bool
 	status        *core.Signal[string]
 	autoStart     *core.Signal[bool]
 	config        *core.Signal[Config]
@@ -68,21 +70,60 @@ func (s *appState) startLogUpdates(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case entry := <-ch:
-				if s.page.Get() != pageLogs {
+				if !s.logActive.Load() {
 					continue
 				}
 				s.app.Post(func() {
-					currentEntries := s.logs.Get()
-					next := make([]logEntry, 0, min(limit, len(currentEntries)+1))
-					next = append(next, entry)
-					if remaining := limit - 1; remaining > 0 {
-						next = append(next, currentEntries[:min(len(currentEntries), remaining)]...)
+					if !s.logActive.Load() {
+						return
 					}
-					s.logs.Set(next)
+					currentEntries := s.logs.Get()
+					next, changed := prependLogEntry(currentEntries, entry, limit)
+					if changed {
+						s.logs.Set(next)
+					}
 				})
 			}
 		}
 	}()
+}
+
+// syncLogActivity 只在日志页实际可见时启用实时更新；重新显示时先从 Ring Buffer
+// 同步快照，避免隐藏或停留在设置页期间产生的日志丢失。
+func (s *appState) syncLogActivity(app *core.Scope) {
+	active := s.page.Get() == pageLogs
+	if active {
+		if window := desktop.MainWindow(app); window != nil {
+			active = window.Visible()
+		} else {
+			active = false
+		}
+	}
+	if s.logActive.Swap(active) == active {
+		return
+	}
+	if active {
+		s.reloadLogs()
+	}
+}
+
+func (s *appState) reloadLogs() {
+	entries := ring.snapshot()
+	reverseLogEntries(entries)
+	s.logs.Set(entries)
+}
+
+// prependLogEntry 将新日志插入列表顶部；快照已包含或更旧的条目直接忽略。
+func prependLogEntry(entries []logEntry, entry logEntry, limit int) ([]logEntry, bool) {
+	if len(entries) > 0 && entry.Seq <= entries[0].Seq {
+		return entries, false
+	}
+	next := make([]logEntry, 0, min(limit, len(entries)+1))
+	next = append(next, entry)
+	if remaining := limit - 1; remaining > 0 {
+		next = append(next, entries[:min(len(entries), remaining)]...)
+	}
+	return next, true
 }
 
 func (s *appState) openPage(app *core.Scope, page string) {
