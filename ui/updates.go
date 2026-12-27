@@ -1,6 +1,4 @@
-//go:build windows
-
-package main
+package ui
 
 import (
 	"fmt"
@@ -8,9 +6,12 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 	"github.com/nsgo-dev/nsgo/updater"
+
+	"vrtx/internal/appinfo"
+	"vrtx/internal/logbuf"
 )
 
-func updateSection(state *appState) ui.FormSection {
+func updateSection(state *state) ui.FormSection {
 	return ui.FormSection{
 		Title:  "更新",
 		Footer: "NSGo 安装版会验证更新清单和安装包签名；便携版不执行原地更新。",
@@ -18,7 +19,7 @@ func updateSection(state *appState) ui.FormSection {
 			ui.FormRow{
 				Title:      "当前版本",
 				DetailFunc: func() string { return updateCapabilityDetail(state) },
-				Value:      func() string { return "v" + Version },
+				Value:      func() string { return "v" + appinfo.ResolvedVersion() },
 			},
 			core.Show{
 				When: func() bool { return state.updateShowingAvailable() },
@@ -74,9 +75,9 @@ func updateSection(state *appState) ui.FormSection {
 						updater.SetAutomaticChecks(state.app, on)
 						if on {
 							state.updateNotice.Set("")
-							logInfo("已开启自动检查更新")
+							state.logCore(logbuf.Level("info"), "已开启自动检查更新")
 						} else {
-							logInfo("已关闭自动检查更新")
+							state.logCore(logbuf.Level("info"), "已关闭自动检查更新")
 						}
 					},
 					Disabled: func() bool { return !updateChecksSupported(updater.CapabilityOf(state.app)) },
@@ -91,9 +92,9 @@ func updateSection(state *appState) ui.FormSection {
 					OnChange: func(on bool) {
 						updater.SetAutomaticDownloads(state.app, on)
 						if on {
-							logInfo("已开启自动下载并在退出时安装更新")
+							state.logCore(logbuf.Level("info"), "已开启自动下载并在退出时安装更新")
 						} else {
-							logInfo("已关闭自动下载更新")
+							state.logCore(logbuf.Level("info"), "已关闭自动下载更新")
 						}
 					},
 					Disabled: func() bool {
@@ -110,7 +111,7 @@ func updateChecksSupported(capability updater.Capability) bool {
 	return capability.Managed == updater.ManagedSelf || capability.Managed == updater.ManagedPage
 }
 
-func updateCapabilityDetail(state *appState) string {
+func updateCapabilityDetail(state *state) string {
 	capability := updater.CapabilityOf(state.app)
 	switch capability.Managed {
 	case updater.ManagedSelf:
@@ -134,19 +135,19 @@ func updateCapabilityDetail(state *appState) string {
 	}
 }
 
-func (s *appState) updateCheckDisabled() bool {
+func (s *state) updateCheckDisabled() bool {
 	if !updateChecksSupported(updater.CapabilityOf(s.app)) || s.updateFinding.Get() {
 		return true
 	}
 	return updateOperationActive(s)
 }
 
-func updateOperationActive(s *appState) bool {
+func updateOperationActive(s *state) bool {
 	phase := updater.Status(s.app).Phase
 	return phase == updater.PhaseDownloading || phase == updater.PhaseInstalling
 }
 
-func (s *appState) updateShowingAvailable() bool {
+func (s *state) updateShowingAvailable() bool {
 	status := updater.Status(s.app)
 	if status.Phase == updater.PhaseDownloading || status.Phase == updater.PhaseInstalling {
 		return false
@@ -154,7 +155,7 @@ func (s *appState) updateShowingAvailable() bool {
 	return status.Available.Version != "" || status.Phase == updater.PhaseReady
 }
 
-func (s *appState) updateAvailableTitle() string {
+func (s *state) updateAvailableTitle() string {
 	status := updater.Status(s.app)
 	if status.Available.Version != "" {
 		return "发现新版本 v" + status.Available.Version
@@ -165,7 +166,7 @@ func (s *appState) updateAvailableTitle() string {
 	return ""
 }
 
-func (s *appState) updateAvailableDetail() string {
+func (s *state) updateAvailableDetail() string {
 	status := updater.Status(s.app)
 	if status.Phase == updater.PhaseReady {
 		return "可立即安装并重启，或在退出 VRTX 后由安装程序完成更新"
@@ -176,7 +177,7 @@ func (s *appState) updateAvailableDetail() string {
 	return "已发现可用更新"
 }
 
-func (s *appState) updateStatusText() string {
+func (s *state) updateStatusText() string {
 	status := updater.Status(s.app)
 	if s.updateFinding.Get() {
 		return "正在检查更新…"
@@ -199,7 +200,7 @@ func (s *appState) updateStatusText() string {
 	return "上次检查：" + status.LastCheck.Local().Format("2006-01-02 15:04") + "，当前已是最新版本"
 }
 
-func (s *appState) updateProgressText() string {
+func (s *state) updateProgressText() string {
 	status := updater.Status(s.app)
 	switch status.Phase {
 	case updater.PhaseDownloading:
@@ -232,7 +233,7 @@ func formatUpdateBytes(value int64) string {
 	}
 }
 
-func updateActions(state *appState) core.Node {
+func updateActions(state *state) core.Node {
 	releasePage := func() core.Node {
 		return core.Show{
 			When: func() bool { return updater.Status(state.app).Available.Page != "" },
@@ -287,7 +288,7 @@ func updateActions(state *appState) core.Node {
 	}
 }
 
-func (s *appState) checkForUpdates() {
+func (s *state) checkForUpdates() {
 	if s.updateFinding.Get() || !updateChecksSupported(updater.CapabilityOf(s.app)) {
 		return
 	}
@@ -298,7 +299,7 @@ func (s *appState) checkForUpdates() {
 	})
 }
 
-func (s *appState) downloadAvailableUpdate() {
+func (s *state) downloadAvailableUpdate() {
 	if s.updateFinding.Get() || updateOperationActive(s) {
 		return
 	}
@@ -314,13 +315,13 @@ func (s *appState) downloadAvailableUpdate() {
 	})
 }
 
-func (s *appState) findUpdate(done func(updater.Update)) {
+func (s *state) findUpdate(done func(updater.Update)) {
 	s.updateNotice.Set("")
 	s.updateFinding.Set(true)
 	updater.Find(s.app, false, func(found updater.Update) {
 		s.updateFinding.Set(false)
 		if found.Err != nil {
-			logWarn("检查更新失败：%v", found.Err)
+			s.logCore(logbuf.Level("warn"), "检查更新失败：%v", found.Err)
 			s.updateNotice.Set("检查更新失败，请查看日志")
 			return
 		}
@@ -330,33 +331,35 @@ func (s *appState) findUpdate(done func(updater.Update)) {
 	})
 }
 
-func (s *appState) startUpdateDownload(found updater.Update) {
+func (s *state) startUpdateDownload(found updater.Update) {
 	s.updateNotice.Set("")
 	updater.Download(s.app, found, func(err error) {
 		if err != nil {
-			logWarn("下载更新失败：%v", err)
+			s.logCore(logbuf.Level("warn"), "下载更新失败：%v", err)
 			s.updateNotice.Set("下载更新失败，请查看日志")
 			return
 		}
+		s.installPending.Store(true)
 		updater.InstallOnQuit(s.app)
 	})
 }
 
-func (s *appState) installUpdate() {
+func (s *state) installUpdate() {
 	if updater.Status(s.app).Phase != updater.PhaseReady {
 		s.updateNotice.Set("更新尚未下载完成")
 		return
 	}
 	s.updateNotice.Set("")
+	s.installPending.Store(true)
 	updater.Install(s.app, func(err error) {
 		if err != nil {
-			logWarn("安装更新失败：%v", err)
+			s.logCore(logbuf.Level("warn"), "安装更新失败：%v", err)
 			s.updateNotice.Set("安装更新失败，请查看日志")
 		}
 	})
 }
 
-func (s *appState) openUpdateReleasePage() {
+func (s *state) openUpdateReleasePage() {
 	page := updater.Status(s.app).Available.Page
 	if page == "" {
 		s.updateNotice.Set("当前更新没有提供发布页面")
@@ -369,7 +372,7 @@ func (s *appState) openUpdateReleasePage() {
 	})
 }
 
-func (s *appState) openUpdatePage(found updater.Update) {
+func (s *state) openUpdatePage(found updater.Update) {
 	page := found.Page
 	if page == "" {
 		page = updater.Status(s.app).Available.Page

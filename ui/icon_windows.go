@@ -1,6 +1,6 @@
 //go:build windows
 
-package main
+package ui
 
 import (
 	"github.com/nsgo-dev/nsgo/core"
@@ -30,6 +30,7 @@ var (
 	windowIconApplied    bool
 )
 
+// applyMainWindowIcon 把可执行文件的主图标设置到设置窗口的标题栏与任务栏。
 func applyMainWindowIcon(cx *core.Scope) {
 	if windowIconApplied {
 		return

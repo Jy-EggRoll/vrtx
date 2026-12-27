@@ -1,215 +1,26 @@
-//go:build windows
-
-package main
+package ui
 
 import (
-	"context"
 	"fmt"
 	"math"
-	"path/filepath"
+	"os"
 	"strconv"
 	"strings"
-	"sync/atomic"
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
+
+	"vrtx/internal/appinfo"
+	"vrtx/internal/apppaths"
+	"vrtx/internal/config"
+	"vrtx/internal/logbuf"
 )
 
-const (
-	pageSettings = "settings"
-	pageLogs     = "logs"
-)
-
-type appState struct {
-	app           *core.Scope
-	page          *core.Signal[string]
-	logs          *core.Signal[[]logEntry]
-	logActive     atomic.Bool
-	status        *core.Signal[string]
-	autoStart     *core.Signal[bool]
-	config        *core.Signal[Config]
-	cleanupOpen   *core.Signal[bool]
-	extensionDir  string
-	updateFinding *core.Signal[bool]
-	updateNotice  *core.Signal[string]
-}
-
-func newAppState(app *core.Scope) *appState {
-	entries := ring.snapshot()
-	reverseLogEntries(entries)
-	extensionDir, _ := resourceDirectory("browser-extension")
-	return &appState{
-		app:           app,
-		page:          core.NewSignal(app, pageSettings),
-		logs:          core.NewSignalFunc(app, entries, nil),
-		status:        core.NewSignal(app, ""),
-		autoStart:     core.NewSignal(app, detectAutoStart() == autostartOn),
-		config:        core.NewSignal(app, *current()),
-		cleanupOpen:   core.NewSignal(app, false),
-		extensionDir:  extensionDir,
-		updateFinding: core.NewSignal(app, false),
-		updateNotice:  core.NewSignal(app, ""),
-	}
-}
-
-func reverseLogEntries(entries []logEntry) {
-	for left, right := 0, len(entries)-1; left < right; left, right = left+1, right-1 {
-		entries[left], entries[right] = entries[right], entries[left]
-	}
-}
-
-func (s *appState) startLogUpdates(ctx context.Context) {
-	ch, unsubscribe := ring.subscribe()
-	limit := ring.size
-	go func() {
-		defer unsubscribe()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case entry := <-ch:
-				if !s.logActive.Load() {
-					continue
-				}
-				s.app.Post(func() {
-					if !s.logActive.Load() {
-						return
-					}
-					currentEntries := s.logs.Get()
-					next, changed := prependLogEntry(currentEntries, entry, limit)
-					if changed {
-						s.logs.Set(next)
-					}
-				})
-			}
-		}
-	}()
-}
-
-// syncLogActivity 只在日志页实际可见时启用实时更新；重新显示时先从 Ring Buffer
-// 同步快照，避免隐藏或停留在设置页期间产生的日志丢失。
-func (s *appState) syncLogActivity(app *core.Scope) {
-	active := s.page.Get() == pageLogs
-	if active {
-		if window := desktop.MainWindow(app); window != nil {
-			active = window.Visible()
-		} else {
-			active = false
-		}
-	}
-	if s.logActive.Swap(active) == active {
-		return
-	}
-	if active {
-		s.reloadLogs()
-	}
-}
-
-func (s *appState) reloadLogs() {
-	entries := ring.snapshot()
-	reverseLogEntries(entries)
-	s.logs.Set(entries)
-}
-
-// prependLogEntry 将新日志插入列表顶部；快照已包含或更旧的条目直接忽略。
-func prependLogEntry(entries []logEntry, entry logEntry, limit int) ([]logEntry, bool) {
-	if len(entries) > 0 && entry.Seq <= entries[0].Seq {
-		return entries, false
-	}
-	next := make([]logEntry, 0, min(limit, len(entries)+1))
-	next = append(next, entry)
-	if remaining := limit - 1; remaining > 0 {
-		next = append(next, entries[:min(len(entries), remaining)]...)
-	}
-	return next, true
-}
-
-func (s *appState) openPage(app *core.Scope, page string) {
-	s.page.Set(page)
-	if window := desktop.MainWindow(app); window != nil {
-		window.Show()
-		window.Focus()
-	}
-}
-
-func (s *appState) toggleAutoStart(app *core.Scope) {
-	next := !s.autoStart.Get()
-	s.status.Set("正在更新开机自启动设置…")
-	go func() {
-		err := setAutoStart(next)
-		app.Post(func() {
-			if err != nil {
-				logError("更新开机自启动失败：%v", err)
-				s.status.Set("更新开机自启动失败，请查看日志")
-				return
-			}
-			s.autoStart.Set(next)
-			if next {
-				s.status.Set("已开启开机自动启动")
-				logInfo("已开启开机自动启动")
-			} else {
-				s.status.Set("已关闭开机自动启动")
-				logInfo("已关闭开机自动启动")
-			}
-		})
-	}()
-}
-
-func (s *appState) updateConfig(change func(*Config)) {
-	next := s.config.Get()
-	change(&next)
-	s.config.Set(next)
-}
-
-func (s *appState) saveConfig() {
-	next := s.config.Get()
-	if err := updateConfig(&next); err != nil {
-		s.config.Set(*current())
-		logError("保存设置失败（本次运行仍已应用）：%v", err)
-		s.status.Set("设置已在本次运行生效，但保存失败，请查看日志")
-		return
-	}
-	s.config.Set(*current())
-	s.status.Set("设置已保存并生效")
-	logInfo("设置已保存并应用")
-}
-
-func (s *appState) removeBrowserBridge() {
-	s.status.Set("正在移除浏览器桥接注册…")
-	go func() {
-		err := prepareBrowserBridgeRemoval()
-		s.app.Post(func() {
-			if err != nil {
-				logError("移除浏览器桥接注册失败：%v", err)
-				s.status.Set("移除浏览器桥接注册失败，请查看日志")
-				return
-			}
-			logInfo("已移除浏览器桥接注册和临时标签页数据")
-			s.status.Set("已移除浏览器桥接注册；请在 edge://extensions 或 chrome://extensions 中移除 VRTX Browser Tabs")
-		})
-	}()
-}
-
-func (s *appState) reconnectBrowserBridge() {
-	s.status.Set("正在注册浏览器桥接…")
-	go func() {
-		err := registerBrowserBridge()
-		s.app.Post(func() {
-			if err != nil {
-				logWarn("%v", err)
-				s.status.Set("注册浏览器桥接失败，请查看日志")
-				return
-			}
-			logInfo("已重新注册浏览器桥接")
-			s.status.Set("已注册浏览器桥接；请在 Edge 的扩展页重新加载 VRTX Browser Tabs")
-		})
-	}()
-}
-
-func rootView(cx *core.Scope, app *core.Scope, state *appState) core.Node {
+func rootView(cx *core.Scope, app *core.Scope, state *state) core.Node {
 	return core.View{
+		TestID: "vrtx-root",
 		Style: core.Style{
 			Direction: core.Column,
 			FlexGrow:  1,
@@ -242,12 +53,14 @@ func rootView(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10, MinHeight: core.Pt(22)},
 				Children: []core.Node{
 					core.Text{
+						TestID:      "status",
 						ContentFunc: state.status.Get,
 						Style:       core.Style{FlexGrow: 1, FontSize: 12},
 						StyleFunc:   ui.Colored(ui.ColorsOf(cx).Muted),
 					},
 					core.Text{
-						ContentFunc: func() string { return "v" + Version },
+						TestID:      "version",
+						ContentFunc: func() string { return "v" + appinfo.ResolvedVersion() },
 						Style:       core.Style{FontSize: 11},
 						StyleFunc:   ui.Colored(ui.ColorsOf(cx).Faint),
 					},
@@ -281,13 +94,14 @@ func rootView(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 	}
 }
 
-func navButton(_ *core.Scope, state *appState, target, label string) core.Node {
+func navButton(_ *core.Scope, state *state, target, label string) core.Node {
 	build := func(variant ui.ButtonVariant) core.Node {
 		return ui.Button{
 			Text:     label,
 			Variant:  variant,
 			OnPress:  func() { state.page.Set(target) },
 			Disabled: nil,
+			TestID:   "nav-" + target,
 		}
 	}
 	return core.Show{
@@ -297,7 +111,7 @@ func navButton(_ *core.Scope, state *appState, target, label string) core.Node {
 	}
 }
 
-func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
+func settingsPage(cx *core.Scope, app *core.Scope, state *state) core.Node {
 	colors := ui.ColorsOf(cx)
 	return ui.ScrollView{
 		Style:        core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
@@ -311,8 +125,9 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 						Detail: "持续检查书签和快捷方式来源的变化",
 						Control: ui.Switch{
 							Checked:  func() bool { return state.config.Get().Watch },
-							OnChange: func(on bool) { state.updateConfig(func(c *Config) { c.Watch = on }) },
+							OnChange: func(on bool) { state.editConfig(func(c *config.Config) { c.Watch = on }) },
 							Label:    "监控模式",
+							TestID:   "watch-switch",
 						},
 					},
 					ui.FormRow{
@@ -321,13 +136,16 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 						Control: ui.NumberInput{
 							Value: func() float64 { return float64(state.config.Get().IntervalSeconds) },
 							OnChange: func(value float64) {
-								state.updateConfig(func(c *Config) { c.IntervalSeconds = int(math.Round(value)) })
+								state.editConfig(func(c *config.Config) {
+									c.IntervalSeconds = int(math.Round(value))
+								})
 							},
-							Min:   minIntervalSeconds,
-							Max:   maxIntervalSeconds,
-							Step:  1,
-							Label: "轮询间隔",
-							Style: core.Style{Width: core.Pt(112)},
+							Min:    config.MinIntervalSeconds,
+							Max:    config.MaxIntervalSeconds,
+							Step:   1,
+							Label:  "轮询间隔",
+							TestID: "interval-input",
+							Style:  core.Style{Width: core.Pt(112)},
 						},
 					},
 					ui.FormRow{
@@ -335,8 +153,9 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 						Detail: "下次启动时加载 AutoHotkey 搜索浮层",
 						Control: ui.Switch{
 							Checked:  func() bool { return state.config.Get().AHK },
-							OnChange: func(on bool) { state.updateConfig(func(c *Config) { c.AHK = on }) },
+							OnChange: func(on bool) { state.editConfig(func(c *config.Config) { c.AHK = on }) },
 							Label:    "快速跳转",
+							TestID:   "ahk-switch",
 						},
 					},
 					ui.FormRow{
@@ -351,10 +170,11 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 							},
 							Value: func() string { return state.config.Get().LogLevel },
 							OnChange: func(level string) {
-								state.updateConfig(func(c *Config) { c.LogLevel = level })
+								state.editConfig(func(c *config.Config) { c.LogLevel = level })
 							},
-							Label: "日志级别",
-							Style: core.Style{Width: core.Pt(126)},
+							Label:  "日志级别",
+							TestID: "log-level-select",
+							Style:  core.Style{Width: core.Pt(126)},
 						},
 					},
 					ui.FormRow{
@@ -362,8 +182,9 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 						Detail: "以管理员权限静默运行，并允许电池供电时启动",
 						Control: ui.Switch{
 							Checked:  state.autoStart.Get,
-							OnChange: func(bool) { state.toggleAutoStart(app) },
+							OnChange: func(bool) { state.toggleAutoStart() },
 							Label:    "开机自动启动",
+							TestID:   "autostart-switch",
 						},
 					},
 				},
@@ -373,37 +194,33 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 				Title:  "提取内容",
 				Footer: "设置保存后立即应用；停用类别时已有结果会保留到下次清理重建。",
 				Children: []core.Node{
-					configSwitchRow(state, "书签", "提取浏览器书签文件夹中的条目", func(c *Config) bool { return c.Extract.Bookmarks },
-						func(c *Config, on bool) { c.Extract.Bookmarks = on }),
-					configSwitchRow(state, "软件", "提取开始菜单中的应用程序快捷方式", func(c *Config) bool { return c.Extract.Software },
-						func(c *Config, on bool) { c.Extract.Software = on }),
-					configSwitchRow(state, "系统工具", "提取 Windows 系统工具", func(c *Config) bool { return c.Extract.System },
-						func(c *Config, on bool) { c.Extract.System = on }),
-					configSwitchRow(state, "磁盘", "提取本地磁盘入口", func(c *Config) bool { return c.Extract.Drives },
-						func(c *Config, on bool) { c.Extract.Drives = on }),
-					configSwitchRow(state, "最近使用", "提取最近使用的文件", func(c *Config) bool { return c.Extract.Recent },
-						func(c *Config, on bool) { c.Extract.Recent = on }),
-					configSwitchRow(state, "Office", "提取 Office 最近文档", func(c *Config) bool { return c.Extract.Office },
-						func(c *Config, on bool) { c.Extract.Office = on }),
+					configSwitchRow(state, "书签", "extract-bookmarks", "提取浏览器书签文件夹中的条目", func(c *config.Config) bool { return c.Extract.Bookmarks },
+						func(c *config.Config, on bool) { c.Extract.Bookmarks = on }),
+					configSwitchRow(state, "软件", "extract-software", "提取开始菜单中的应用程序快捷方式", func(c *config.Config) bool { return c.Extract.Software },
+						func(c *config.Config, on bool) { c.Extract.Software = on }),
+					configSwitchRow(state, "系统工具", "extract-system", "提取 Windows 系统工具", func(c *config.Config) bool { return c.Extract.System },
+						func(c *config.Config, on bool) { c.Extract.System = on }),
+					configSwitchRow(state, "磁盘", "extract-drives", "提取本地磁盘入口", func(c *config.Config) bool { return c.Extract.Drives },
+						func(c *config.Config, on bool) { c.Extract.Drives = on }),
+					configSwitchRow(state, "最近使用", "extract-recent", "提取最近使用的文件", func(c *config.Config) bool { return c.Extract.Recent },
+						func(c *config.Config, on bool) { c.Extract.Recent = on }),
+					configSwitchRow(state, "Office", "extract-office", "提取 Office 最近文档", func(c *config.Config) bool { return c.Extract.Office },
+						func(c *config.Config, on bool) { c.Extract.Office = on }),
 				},
 			},
 			ui.FormSection{
 				Title: "操作",
 				Children: []core.Node{
 					ui.FormRow{
-						Title:  "清理并重建",
-						Detail: "按当前配置重新生成快速跳转所需的文件",
-						OnPress: func() {
-							state.status.Set("正在清理并重建…")
-							go func() {
-								cleanAndRebuild()
-								app.Post(func() { state.status.Set("清理并重建完成") })
-							}()
-						},
+						Title:   "清理并重建",
+						Detail:  "按当前配置重新生成快速跳转所需的文件",
+						OnPress: state.rebuild,
+						TestID:  "rebuild-row",
 					},
 					ui.FormRow{
 						Title:  "复制浏览器扩展目录",
 						Detail: state.extensionDir,
+						TestID: "copy-extension-row",
 						OnPress: func() {
 							if state.extensionDir == "" {
 								state.status.Set("未找到随应用分发的浏览器扩展目录")
@@ -414,11 +231,10 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 						},
 					},
 					ui.FormRow{
-						Title:  "重新注册浏览器桥接",
-						Detail: "写入当前用户下 Edge 与 Chrome 的 Native Messaging Host 注册",
-						OnPress: func() {
-							state.reconnectBrowserBridge()
-						},
+						Title:   "重新注册浏览器桥接",
+						Detail:  "写入当前用户下 Edge 与 Chrome 的 Native Messaging Host 注册",
+						OnPress: state.reconnectBrowserBridge,
+						TestID:  "register-bridge-row",
 					},
 					ui.FormRow{
 						Title:  "移除浏览器桥接注册",
@@ -426,6 +242,7 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 						OnPress: func() {
 							state.cleanupOpen.Set(true)
 						},
+						TestID: "remove-bridge-row",
 					},
 				},
 			},
@@ -436,8 +253,9 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 						Text:    "恢复默认值",
 						Variant: ui.ButtonSecondary,
 						Flex:    1,
+						TestID:  "restore-defaults",
 						OnPress: func() {
-							state.config.Set(*defaultConfig())
+							state.config.Set(*config.Default())
 							state.status.Set("已填入默认值，点击保存后生效")
 						},
 					},
@@ -445,12 +263,13 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 						Text:    "保存并应用",
 						Variant: ui.ButtonPrimary,
 						Flex:    1,
+						TestID:  "save-config",
 						OnPress: state.saveConfig,
 					},
 				},
 			},
 			core.Text{
-				Content:   "配置保存在 NSGo 分配的用户配置目录。配置文件中的手工修改需要重启后生效。",
+				Content:   "配置保存在用户配置目录。配置文件中的手工修改需要重启后生效。",
 				Style:     core.Style{FontSize: 11.5},
 				StyleFunc: ui.Colored(colors.Muted),
 			},
@@ -459,36 +278,30 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 }
 
 func configSwitchRow(
-	state *appState,
+	state *state,
 	title string,
+	testID string,
 	detail string,
-	get func(*Config) bool,
-	set func(*Config, bool),
+	get func(*config.Config) bool,
+	set func(*config.Config, bool),
 ) ui.FormRow {
 	return ui.FormRow{
 		Title:  title,
 		Detail: detail,
 		Control: ui.Switch{
 			Checked:  func() bool { cfg := state.config.Get(); return get(&cfg) },
-			OnChange: func(on bool) { state.updateConfig(func(c *Config) { set(c, on) }) },
+			OnChange: func(on bool) { state.editConfig(func(c *config.Config) { set(c, on) }) },
 			Label:    title,
+			TestID:   testID,
 		},
 	}
 }
 
-func formatLogEntries(entries []logEntry) string {
-	lines := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		lines = append(lines, fmt.Sprintf("%s  %s  %s",
-			strings.ToUpper(string(entry.Level)), entry.Time.Format("2006-01-02 15:04:05"), entry.Msg))
-	}
-	return strings.Join(lines, "\r\n")
-}
-
-func logsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
+func logsPage(cx *core.Scope, app *core.Scope, state *state) core.Node {
 	colors := ui.ColorsOf(cx)
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Gap: 10},
+		TestID: "logs-page",
+		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Gap: 10},
 		Children: []core.Node{
 			core.View{
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
@@ -501,6 +314,7 @@ func logsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 					ui.Button{
 						Text:    "复制日志",
 						Variant: ui.ButtonSecondary,
+						TestID:  "copy-logs",
 						Disabled: func() bool {
 							return len(state.logs.Get()) == 0
 						},
@@ -517,13 +331,20 @@ func logsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 					ui.Button{
 						Text:    "打开日志目录",
 						Variant: ui.ButtonSecondary,
+						TestID:  "open-logs-dir",
 						OnPress: func() {
-							if logFilePath == "" {
+							dir, err := apppaths.LogDir()
+							if err != nil || dir == "" {
 								state.status.Set("本次运行未能写入日志文件")
 								return
 							}
-							if err := openLocalPath(filepath.Dir(logFilePath)); err != nil {
-								logError("打开日志目录失败：%v", err)
+							if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
+								state.status.Set("本次运行未能写入日志文件")
+								return
+							}
+							if err := openLocalPath(dir); err != nil {
+								state.logCore(logbuf.Level("error"), "打开日志目录失败：%v", err)
+								state.status.Set("打开日志目录失败")
 							}
 						},
 					},
@@ -554,11 +375,11 @@ func logsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 						return strings.ToUpper(string(entries[index].Level)) + " " + entries[index].Msg
 					},
 					Row: func(cx *core.Scope, row core.ListRow) core.Node {
-						entry := func() logEntry {
+						entry := func() logbuf.Entry {
 							entries := state.logs.Get()
 							index := row.Index()
 							if index < 0 || index >= len(entries) {
-								return logEntry{}
+								return logbuf.Entry{}
 							}
 							return entries[index]
 						}
@@ -590,7 +411,7 @@ func logsPage(cx *core.Scope, app *core.Scope, state *appState) core.Node {
 	}
 }
 
-func logLevelColor(cx *core.Scope, level logLevel) core.Color {
+func logLevelColor(cx *core.Scope, level logbuf.Level) core.Color {
 	colors := ui.ColorsOf(cx)
 	switch level {
 	case levelWarn:

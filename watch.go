@@ -272,17 +272,18 @@ func runFullExtract(dir string) {
 }
 
 // cleanAndRebuild 清空搜索输出并按当前配置立即重建。
-func cleanAndRebuild() {
+func cleanAndRebuild() error {
 	dir := getOutputDir()
 	logInfo("正在清理搜索输出：%s", dir)
 	if err := clearSearchOutput(dir); err != nil {
 		logError("清理失败，已中止：%v", err)
-		return
+		return err
 	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		logError("重建输出目录失败：%v", err)
-		return
+		return err
 	}
 	runFullExtract(dir)
 	logInfo("清理并重建完成")
+	return nil
 }
