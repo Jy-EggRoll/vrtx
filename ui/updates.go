@@ -68,7 +68,7 @@ func updateSection(state *state) ui.FormSection {
 			},
 			ui.FormRow{
 				Title:  "自动检查更新",
-				Detail: "启动和恢复前台时按设定间隔检查，发现新版本后通知",
+				Detail: "打开设置界面时按设定间隔检查，发现新版本后通知",
 				Control: ui.Switch{
 					Checked: func() bool { return updater.Status(state.app).AutomaticChecks },
 					OnChange: func(on bool) {
