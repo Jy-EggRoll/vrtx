@@ -1,5 +1,5 @@
 // Package config 定义 VRTX 的持久化配置及其读写。配置文件位于用户配置目录，
-// Windows 上是 %APPDATA%\dev.jyeggroll.vrtx\vrtx.json。
+// Windows 上是 %APPDATA%\dev.eggroll.vrtx\vrtx.json。
 package config
 
 import "vrtx/internal/logbuf"
