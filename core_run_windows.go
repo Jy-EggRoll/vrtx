@@ -151,9 +151,15 @@ func runCore() {
 
 	// 先关闭控制接口，避免退出清理期间又收到新的重建请求。
 	srv.Shutdown()
+	// 重启不清理输出，新核心启动后会自行清空并重建，因此不等待后台提取：
+	// 提取耗时可能超过新核心等待旧进程退出的窗口，导致新核心抢不到单实例锁。
+	wait := background.Wait
+	if restart {
+		wait = func() {}
+	}
 	finishCore(
 		cancel,
-		background.Wait,
+		wait,
 		restart,
 		launchNewCoreProcess,
 		func() error {
