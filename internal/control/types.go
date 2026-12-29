@@ -26,11 +26,12 @@ type State struct {
 }
 
 // Logs 是一次日志查询的结果。Reset 为 true 时 Entries 是完整快照，
-// 界面应用它替换本地列表。
+// 界面应用它替换本地列表。Epoch 标识核心实例，重启后变化，界面据此重置日志。
 type Logs struct {
 	Entries []logbuf.Entry `json:"entries"`
 	LastSeq uint64         `json:"lastSeq"`
 	Reset   bool           `json:"reset,omitempty"`
+	Epoch   string         `json:"epoch,omitempty"`
 }
 
 // ApplyResult 是应用配置的结果；Warning 非空表示已在内存生效但写盘失败。

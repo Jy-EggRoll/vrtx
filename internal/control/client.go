@@ -8,20 +8,27 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"vrtx/internal/config"
 )
+
+// ErrConnection 标记请求没有送达核心，可以重新发现后重试。
+var ErrConnection = errors.New("连接核心进程失败")
 
 // connectionError 表示请求没有送达核心，可以重新发现后重试。
 type connectionError struct{ err error }
 
 func (e *connectionError) Error() string { return e.err.Error() }
 func (e *connectionError) Unwrap() error { return e.err }
+func (e *connectionError) Is(target error) bool {
+	return target == ErrConnection
+}
 
-func isConnectionError(err error) bool {
+// IsConnectionError 报告错误是否属于连接失败。超时、取消与核心返回的业务
+// 错误都不算连接失败：请求可能已经执行，重试会造成重复副作用。
+func IsConnectionError(err error) bool {
 	var target *connectionError
-	return errors.As(err, &target)
+	return errors.As(err, &target) || errors.Is(err, ErrConnection)
 }
 
 // statusError 是核心返回的非成功状态；请求已经执行，不能重试。
@@ -44,12 +51,13 @@ type Client struct {
 	http  *http.Client
 }
 
-// NewClient 根据发现信息创建客户端。
+// NewClient 根据发现信息创建客户端。客户端不设固定超时，所有请求都使用
+// 调用方传入的 ctx 决定等待多久。
 func NewClient(info Info) *Client {
 	return &Client{
 		base:  fmt.Sprintf("http://127.0.0.1:%d", info.Port),
 		token: info.Token,
-		http:  &http.Client{Timeout: 5 * time.Second},
+		http:  &http.Client{},
 	}
 }
 
@@ -134,6 +142,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("核心请求未完成：%w", ctxErr)
+		}
 		return &connectionError{err: fmt.Errorf("连接核心进程：%w", err)}
 	}
 	defer resp.Body.Close()

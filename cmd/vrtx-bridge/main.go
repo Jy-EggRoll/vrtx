@@ -156,63 +156,74 @@ func writeNativeHostError(codec *nativeCodec, message string) {
 }
 
 func main() {
-	nativeLaunch := isNativeHostLaunch(os.Args[1:])
-	if len(os.Args) > 1 && !nativeLaunch {
-		switch os.Args[1] {
+	setupBridgeLog()
+	log.Printf("桥接程序启动，PID %d，参数 %d 个", os.Getpid(), len(os.Args)-1)
+	code := runBridgeProcess(os.Args[1:])
+	log.Printf("桥接程序退出，状态码 %d", code)
+	if code != 0 {
+		os.Exit(code)
+	}
+}
+
+func runBridgeProcess(args []string) int {
+	nativeLaunch := isNativeHostLaunch(args)
+	if len(args) > 0 && !nativeLaunch {
+		switch args[0] {
 		case "activate", "close":
-			if len(os.Args) != 4 {
+			if len(args) != 3 {
 				log.Print("用法: vrtx-bridge activate|close <instance-id> <tab-id>")
-				os.Exit(2)
+				return 2
 			}
-			tabID, err := strconv.ParseInt(os.Args[3], 10, 64)
-			if err != nil || !validTabID(tabID) || !validInstanceID(os.Args[2]) {
+			tabID, err := strconv.ParseInt(args[2], 10, 64)
+			if err != nil || !validTabID(tabID) || !validInstanceID(args[1]) {
 				log.Print("标签页操作参数无效")
-				os.Exit(2)
+				return 2
 			}
-			if err := runTabCommand(os.Args[2], os.Args[1], tabID); err != nil {
+			if err := runTabCommand(args[1], args[0], tabID); err != nil {
 				log.Printf("操作浏览器标签页失败: %v", err)
-				os.Exit(1)
+				return 1
 			}
 		case "register":
-			if len(os.Args) != 2 {
+			if len(args) != 1 {
 				log.Print("用法: vrtx-bridge register")
-				os.Exit(2)
+				return 2
 			}
 			if err := registerNativeHost(); err != nil {
 				log.Printf("注册浏览器 Native Messaging Host 失败: %v", err)
-				os.Exit(1)
+				return 1
 			}
 		case "unregister":
-			if len(os.Args) != 2 {
+			if len(args) != 1 {
 				log.Print("用法: vrtx-bridge unregister")
-				os.Exit(2)
+				return 2
 			}
 			if err := unregisterNativeHost(); err != nil {
 				log.Printf("注销浏览器 Native Messaging Host 失败: %v", err)
-				os.Exit(1)
+				return 1
 			}
 		case "cleanup", "prepare-update":
-			if len(os.Args) != 2 {
+			if len(args) != 1 {
 				log.Print("用法: vrtx-bridge cleanup")
-				os.Exit(2)
+				return 2
 			}
 			if err := cleanupNativeHost(); err != nil {
 				log.Printf("清理桥接程序失败: %v", err)
-				os.Exit(1)
+				return 1
 			}
 		default:
-			log.Printf("未知子命令: %s", os.Args[1])
-			os.Exit(2)
+			log.Printf("未知子命令: %s", args[0])
+			return 2
 		}
-		return
+		return 0
 	}
 	if err := runNativeHost(); err != nil {
 		if nativeLaunch {
 			reportNativeHostError(err)
 		}
 		log.Printf("桥接程序退出: %v", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func runNativeHost() error {

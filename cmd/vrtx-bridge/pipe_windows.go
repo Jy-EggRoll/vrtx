@@ -15,6 +15,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"vrtx/internal/apppaths"
 )
 
 const (
@@ -25,7 +27,7 @@ const (
 )
 
 func pipeName(instanceID string) string {
-	return `\\.\pipe\vrtx-tabs-` + instanceID
+	return `\\.\pipe\` + apppaths.BridgePipeNamePrefix + instanceID
 }
 
 func currentUserPipeAttributes() (*windows.SecurityAttributes, error) {

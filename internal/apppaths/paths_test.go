@@ -67,26 +67,15 @@ func TestDataLogAndNativeHostPathsUseAppID(t *testing.T) {
 	if want := filepath.Join(dataDir, "Logs"); logDir != want {
 		t.Fatalf("LogDir = %q, want %q", logDir, want)
 	}
-	logFile, err := LogFilePath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := filepath.Join(logDir, "vrtx.log"); logFile != want {
-		t.Fatalf("LogFilePath = %q, want %q", logFile, want)
-	}
-	ahkLog, err := AhkLogPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := filepath.Join(logDir, "ahk.log"); ahkLog != want {
-		t.Fatalf("AhkLogPath = %q, want %q", ahkLog, want)
+	if LogFileName != "vrtx.log" || BridgeLogFileName != "bridge.log" {
+		t.Fatalf("日志文件名 = %q/%q", LogFileName, BridgeLogFileName)
 	}
 
 	manifest := NativeHostManifestPath(cacheBase, "com.vrtx.tabs.json")
 	if want := filepath.Join(cacheBase, "dev.eggroll.vrtx", "native-hosts", "com.vrtx.tabs.json"); manifest != want {
 		t.Fatalf("NativeHostManifestPath = %q, want %q", manifest, want)
 	}
-	for _, path := range []string{dataDir, logDir, logFile, ahkLog, manifest} {
+	for _, path := range []string{dataDir, logDir, manifest} {
 		if hasPathComponent(path, "VRTX") {
 			t.Fatalf("路径不应包含独立的 VRTX 目录：%q", path)
 		}

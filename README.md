@@ -79,7 +79,9 @@ VRTX 启动时会自动注册 Native Messaging Host，清单文件位于 `%LOCAL
 | `log_level`        | `trace`、`debug`、`info`、`warn`、`error`，默认 `info`     |
 | `extract.*`        | 书签、软件、系统位置、盘符、最近文件与 Office 最近文件的开关 |
 
-运行日志位于 `%LOCALAPPDATA%\dev.eggroll.vrtx\Logs\vrtx.log`，AutoHotkey 异常日志为同目录的 `ahk.log`。提取生成的 `.url` 与 `.lnk` 文件位于 `%TEMP%\dev.eggroll.vrtx`。旧版的 `%LOCALAPPDATA%\VRTX` 与 `%TEMP%\VRTX` 目录不再使用，也不会自动迁移；升级时请先卸载旧版再安装新版。
+运行日志位于 `%LOCALAPPDATA%\dev.eggroll.vrtx\Logs\vrtx.log`，桥接程序日志为同目录的 `bridge.log`（超过 1 MiB 时轮转为 `bridge.log.1`），AutoHotkey 异常日志为同目录的 `ahk.log`。提取生成的 `.url` 与 `.lnk` 文件位于 `%TEMP%\dev.eggroll.vrtx`。旧版的 `%LOCALAPPDATA%\VRTX` 与 `%TEMP%\VRTX` 目录不再使用，也不会自动迁移；升级时请先卸载旧版再安装新版。唯一的例外是旧版放在 exe 同级的 `vrtx.json`：新位置还没有配置时，核心首次启动会读取它并写入 `%APPDATA%\dev.eggroll.vrtx\vrtx.json`。
+
+设置页保存时，如果核心写盘失败，设置仍在本次运行生效，状态栏会提示保存失败；核心未连接或连接中断时，设置只写入本地配置文件，连接核心后生效；核心收到请求后拒绝保存属于业务错误，界面只显示错误，不会改写本地文件。
 
 ## 构建
 

@@ -3,8 +3,11 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,14 +39,19 @@ type fakeBackend struct {
 
 	state        control.State
 	stateErr     error
+	stateCalls   int
+	stateEntered chan struct{}
+	stateGate    <-chan struct{}
 	applyErr     error
 	applyWarning string
 	applied      []config.Config
 	applyCount   int
 
-	logs      control.Logs
-	logsErr   error
-	logsCalls []uint64
+	logs        control.Logs
+	logsErr     error
+	logsCalls   []uint64
+	logsEntered chan struct{}
+	logsGate    <-chan struct{}
 
 	autoStartErr   error
 	autoStartCalls int
@@ -88,6 +96,19 @@ func (f *fakeBackend) lastLogsAfter() (uint64, bool) {
 
 func (f *fakeBackend) State(context.Context) (control.State, error) {
 	f.mu.Lock()
+	f.stateCalls++
+	entered, gate := f.stateEntered, f.stateGate
+	f.mu.Unlock()
+	if entered != nil {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+	}
+	if gate != nil {
+		<-gate
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.stateErr != nil {
 		return control.State{}, f.stateErr
@@ -97,12 +118,30 @@ func (f *fakeBackend) State(context.Context) (control.State, error) {
 
 func (f *fakeBackend) Logs(_ context.Context, after uint64) (control.Logs, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.logsCalls = append(f.logsCalls, after)
+	entered, gate := f.logsEntered, f.logsGate
+	f.mu.Unlock()
+	if entered != nil {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+	}
+	if gate != nil {
+		<-gate
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.logsErr != nil {
 		return control.Logs{}, f.logsErr
 	}
 	return f.logs, nil
+}
+
+func (f *fakeBackend) stateCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stateCalls
 }
 
 func (f *fakeBackend) ApplyConfig(_ context.Context, cfg config.Config) (control.ApplyResult, error) {
@@ -193,6 +232,29 @@ func startOfflineApp(t *testing.T, connectErr error, opts launch.Options) *nsgot
 	return nsgotest.StartApp(t, newAppWith(func() (backend, error) { return nil, connectErr }, opts),
 		nsgotest.Environment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop}),
 	)
+}
+
+// startStateApp 构造只含状态与日志逻辑的界面，便于直接验证后台探测的回帖行为。
+func startStateApp(t *testing.T, b backend, liveness bool) (*nsgotest.App, *state) {
+	t.Helper()
+	t.Setenv(apppaths.ConfigDirEnv, t.TempDir())
+	isolateTempDir(t)
+	var s *state
+	app := nsgotest.StartApp(t, func(app *core.Scope) {
+		s = newState(app, *config.Default(), launch.Options{Page: launch.PageSettings})
+		s.backend = b
+		setMainViewForTest(app, s)
+		if liveness {
+			s.startCoreLiveness()
+		}
+	}, nsgotest.Environment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop}))
+	app.Surface("index:0").Find("id:vrtx-root")
+	return app, s
+}
+
+// connectionFailure 构造控制包会判定为连接中断的错误。
+func connectionFailure(text string) error {
+	return fmt.Errorf("%s：%w", text, control.ErrConnection)
 }
 
 func TestSettingsShowsCoreState(t *testing.T) {
@@ -299,7 +361,7 @@ func TestOfflineCoreShowsNoticeAndSavesConfigLocally(t *testing.T) {
 	surface.Press("id:watch-switch")
 	surface.Press("id:save-config")
 	app.Settle()
-	if got := surface.Find("id:status").Text; !strings.Contains(got, "配置已保存，但核心进程未连接") {
+	if got := surface.Find("id:status").Text; !strings.Contains(got, "配置已保存到本地文件，但核心进程未连接") {
 		t.Fatalf("offline save status = %q", got)
 	}
 	cfg, err := config.Load()
@@ -318,14 +380,14 @@ func TestOfflineCoreShowsNoticeAndSavesConfigLocally(t *testing.T) {
 
 func TestSaveAfterCoreDisconnectFallsBackToLocalFile(t *testing.T) {
 	b := newFakeBackend()
-	b.applyErr = errors.New("核心进程已退出")
+	b.applyErr = connectionFailure("核心进程已退出")
 	app := startTestApp(t, b, launch.Options{Page: launch.PageSettings})
 	surface := app.Surface("index:0")
 
 	surface.Press("id:watch-switch")
 	surface.Press("id:save-config")
 	app.Settle()
-	if got := surface.Find("id:status").Text; !strings.Contains(got, "配置已保存，但核心进程未连接") {
+	if got := surface.Find("id:status").Text; !strings.Contains(got, "配置已保存到本地文件，但核心进程未连接") {
 		t.Fatalf("disconnect save status = %q", got)
 	}
 	cfg, err := config.Load()
@@ -334,6 +396,56 @@ func TestSaveAfterCoreDisconnectFallsBackToLocalFile(t *testing.T) {
 	}
 	if cfg.Watch {
 		t.Fatal("fallback save did not persist watch=false")
+	}
+}
+
+func TestSaveBusinessErrorDoesNotWriteLocalFile(t *testing.T) {
+	b := newFakeBackend()
+	b.applyErr = errors.New("核心拒绝：日志目录不可写")
+	app := startTestApp(t, b, launch.Options{Page: launch.PageSettings})
+	surface := app.Surface("index:0")
+
+	surface.Press("id:watch-switch")
+	surface.Press("id:save-config")
+	app.Settle()
+	if got := surface.Find("id:status").Text; !strings.Contains(got, "保存设置失败：核心拒绝") {
+		t.Fatalf("business save status = %q", got)
+	}
+	path, err := config.Path()
+	if err != nil {
+		t.Fatalf("config path: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("business error wrote local config: %v", err)
+	}
+}
+
+func TestOfflineOperationReconnectsCore(t *testing.T) {
+	t.Setenv(apppaths.ConfigDirEnv, t.TempDir())
+	isolateTempDir(t)
+	b := newFakeBackend()
+	var connects int32
+	app := nsgotest.StartApp(t, newAppWith(func() (backend, error) {
+		if atomic.AddInt32(&connects, 1) == 1 {
+			return nil, errors.New("no core")
+		}
+		return b, nil
+	}, launch.Options{Page: launch.PageSettings}),
+		nsgotest.Environment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop}),
+	)
+	surface := app.Surface("index:0")
+	if got := surface.Find("id:status").Text; !strings.Contains(got, "未连接核心进程") {
+		t.Fatalf("offline status = %q", got)
+	}
+
+	surface.Press("id:watch-switch")
+	surface.Press("id:save-config")
+	app.WaitUntil(time.Second, func() bool { return b.applyCalls() == 1 })
+	if got := surface.Find("id:status").Text; got != "设置已保存并生效" {
+		t.Fatalf("reconnect save status = %q", got)
+	}
+	if atomic.LoadInt32(&connects) != 2 {
+		t.Fatalf("connect calls = %d, want 2", connects)
 	}
 }
 
@@ -461,6 +573,7 @@ func TestOnAppQuitQuitsCoreForPendingInstall(t *testing.T) {
 func TestLogsOnlyRefreshWhileVisible(t *testing.T) {
 	b := newFakeBackend()
 	b.setLogs(control.Logs{
+		Epoch: "core-a",
 		Entries: []logbuf.Entry{
 			{Seq: 1, Level: "info", Time: time.Unix(1, 0), Msg: "第一条日志"},
 			{Seq: 2, Level: "warn", Time: time.Unix(2, 0), Msg: "第二条日志"},
@@ -476,34 +589,36 @@ func TestLogsOnlyRefreshWhileVisible(t *testing.T) {
 	}
 
 	surface.Press("id:nav-logs")
+	app.WaitUntil(time.Second, func() bool { return b.logsCallCount() == 1 })
 	if logs, ok := b.lastLogsAfter(); !ok || logs != 0 {
 		t.Fatalf("first logs request after = %d, ok=%v, want full snapshot (0)", logs, ok)
-	}
-	if b.logsCallCount() != 1 {
-		t.Fatalf("logs calls after entering page = %d, want 1", b.logsCallCount())
 	}
 	app.WaitFor("text:第二条日志", time.Second)
 
 	b.setLogs(control.Logs{
+		Epoch:   "core-a",
 		Entries: []logbuf.Entry{{Seq: 3, Level: "error", Time: time.Unix(3, 0), Msg: "第三条日志"}},
 		LastSeq: 3,
 	})
 	app.Advance(logPollInterval)
-	if logs, _ := b.lastLogsAfter(); logs != 2 {
-		t.Fatalf("incremental request after = %d, want 2", logs)
-	}
+	app.WaitUntil(time.Second, func() bool {
+		after, ok := b.lastLogsAfter()
+		return ok && after == 2
+	})
 	app.WaitFor("text:第三条日志", time.Second)
 
 	// 核心返回已丢弃期间的完整快照时，界面用快照替换本地列表。
 	b.setLogs(control.Logs{
+		Epoch:   "core-a",
 		Entries: []logbuf.Entry{{Seq: 20, Level: "info", Time: time.Unix(20, 0), Msg: "重置后的日志"}},
 		LastSeq: 20,
 		Reset:   true,
 	})
 	app.Advance(logPollInterval)
-	if logs, _ := b.lastLogsAfter(); logs != 3 {
-		t.Fatalf("next incremental after = %d, want 3", logs)
-	}
+	app.WaitUntil(time.Second, func() bool {
+		after, _ := b.lastLogsAfter()
+		return after == 3
+	})
 	app.WaitFor("text:重置后的日志", time.Second)
 	if surface.Exists("text:第一条日志") {
 		t.Fatal("old log entry stayed after reset")
@@ -519,31 +634,82 @@ func TestLogsOnlyRefreshWhileVisible(t *testing.T) {
 	}
 
 	// 重新进入日志页先拉全量，随后只保留一条轮询链，不会重复请求。
-	surface.Press("id:nav-logs")
-	app.Settle()
-	if logs, _ := b.lastLogsAfter(); logs != 0 {
-		t.Fatalf("re-entering logs page request after = %d, want 0", logs)
-	}
 	before := b.logsCallCount()
+	surface.Press("id:nav-logs")
+	app.WaitUntil(time.Second, func() bool {
+		after, ok := b.lastLogsAfter()
+		return ok && after == 0 && b.logsCallCount() > before
+	})
+	before = b.logsCallCount()
 	app.Advance(logPollInterval)
-	if got := b.logsCallCount() - before; got != 1 {
-		t.Fatalf("polls in one interval = %d, want 1", got)
+	app.WaitUntil(time.Second, func() bool { return b.logsCallCount() == before+1 })
+}
+
+func TestLogsResetWhenCoreEpochChanges(t *testing.T) {
+	b := newFakeBackend()
+	b.setLogs(control.Logs{
+		Epoch: "core-a",
+		Entries: []logbuf.Entry{
+			{Seq: 1, Level: "info", Time: time.Unix(1, 0), Msg: "旧实例日志"},
+			{Seq: 2, Level: "info", Time: time.Unix(2, 0), Msg: "旧实例后续"},
+		},
+		LastSeq: 2,
+	})
+	app := startTestApp(t, b, launch.Options{Page: launch.PageLogs})
+	surface := app.Surface("index:0")
+	app.WaitFor("text:旧实例日志", time.Second)
+
+	b.setLogs(control.Logs{
+		Epoch:   "core-b",
+		Entries: []logbuf.Entry{{Seq: 1, Level: "info", Time: time.Unix(3, 0), Msg: "新实例日志"}},
+		LastSeq: 1,
+	})
+	app.Advance(logPollInterval)
+	app.WaitFor("text:新实例日志", time.Second)
+	if surface.Exists("text:旧实例日志") || surface.Exists("text:旧实例后续") {
+		t.Fatal("old instance logs stayed after core restart")
 	}
+}
+
+func TestLogsFetchDoesNotBlockUI(t *testing.T) {
+	b := newFakeBackend()
+	b.setLogs(control.Logs{
+		Epoch:   "core-a",
+		Entries: []logbuf.Entry{{Seq: 1, Level: "info", Time: time.Unix(1, 0), Msg: "后台日志"}},
+		LastSeq: 1,
+	})
+	gate := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	b.logsGate = gate
+	b.logsEntered = entered
+	app := startTestApp(t, b, launch.Options{Page: launch.PageSettings})
+	surface := app.Surface("index:0")
+
+	surface.Press("id:nav-logs")
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("log request did not start in the background")
+	}
+	// 日志请求被挡住时界面仍能继续取到页面内容。
+	surface.Find("id:logs-page")
+	close(gate)
+	app.WaitFor("text:后台日志", time.Second)
 }
 
 func TestCoreExitClosesSettingsWindow(t *testing.T) {
 	b := newFakeBackend()
-	app := startTestApp(t, b, launch.Options{Page: launch.PageSettings})
+	app, s := startStateApp(t, b, true)
 	surface := app.Surface("index:0")
 
 	b.mu.Lock()
 	b.stateErr = errors.New("核心进程已退出")
 	b.mu.Unlock()
-	app.Advance(coreLivenessInterval * (coreLivenessMisses + 1))
-	app.Settle()
-	if app.Quits == 0 {
-		t.Fatal("settings window stayed open after core exit")
+	for miss := 1; miss <= coreLivenessMisses; miss++ {
+		app.Advance(coreLivenessInterval)
+		app.WaitUntil(time.Second, func() bool { return s.coreMisses >= miss || app.Quits > 0 })
 	}
+	app.WaitUntil(time.Second, func() bool { return app.Quits > 0 })
 	if got := surface.Find("id:status").Text; !strings.Contains(got, "核心进程已退出") {
 		t.Fatalf("status = %q", got)
 	}
@@ -551,20 +717,54 @@ func TestCoreExitClosesSettingsWindow(t *testing.T) {
 
 func TestCoreRestartKeepsSettingsWindowOpen(t *testing.T) {
 	b := newFakeBackend()
-	app := startTestApp(t, b, launch.Options{Page: launch.PageSettings})
+	app, s := startStateApp(t, b, true)
 
 	// 一次短暂失败（核心重启中）不应关闭界面，随后恢复即可。
 	b.mu.Lock()
 	b.stateErr = errors.New("连接被拒绝")
 	b.mu.Unlock()
 	app.Advance(coreLivenessInterval)
+	app.WaitUntil(time.Second, func() bool { return s.coreMisses == 1 })
 	b.mu.Lock()
 	b.stateErr = nil
 	b.mu.Unlock()
-	app.Advance(coreLivenessInterval * 3)
+	app.Advance(coreLivenessInterval)
+	app.WaitUntil(time.Second, func() bool { return s.coreMisses == 0 && b.stateCallCount() >= 2 })
+	for range coreLivenessMisses - 1 {
+		app.Advance(coreLivenessInterval)
+	}
 	app.Settle()
 	if app.Quits != 0 {
 		t.Fatal("settings window closed after a brief core restart")
+	}
+}
+
+func TestLivenessProbeDoesNotBlockUI(t *testing.T) {
+	b := newFakeBackend()
+	app, s := startStateApp(t, b, false)
+	gate := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	b.mu.Lock()
+	b.stateGate = gate
+	b.stateEntered = entered
+	b.mu.Unlock()
+	s.startCoreLiveness()
+	surface := app.Surface("index:0")
+
+	app.Advance(coreLivenessInterval)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("liveness request did not start in the background")
+	}
+	// 探测被挡住时界面仍可切换页面。
+	surface.Press("id:nav-logs")
+	app.Settle()
+	surface.Find("id:logs-page")
+	close(gate)
+	app.WaitUntil(time.Second, func() bool { return s.coreMisses == 0 && b.stateCallCount() >= 1 })
+	if app.Quits != 0 {
+		t.Fatal("settings window closed after a successful liveness probe")
 	}
 }
 

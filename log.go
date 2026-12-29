@@ -8,12 +8,12 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"vrtx/internal/apppaths"
 	"vrtx/internal/logbuf"
+	"vrtx/internal/logfile"
 )
 
 // logLevel 是日志级别，核心与设置界面的日志页据此为每条日志着色。
@@ -48,10 +48,6 @@ func parseLevel(s string) (logLevel, bool) {
 }
 
 const (
-	// logFileName 是落盘日志的文件名，位于 %LOCALAPPDATA%\dev.eggroll.vrtx\Logs 下。
-	// 不放临时目录：那个目录在程序退出后不保留日志，日志需要比进程活得久。
-	logFileName = "vrtx.log"
-
 	// maxLogFileBytes 是单份日志文件的大小上限，超过后轮转为 vrtx.log.1。
 	maxLogFileBytes = 1 << 20
 
@@ -63,12 +59,9 @@ var (
 	// ring 是全局日志缓冲，设置界面的日志页通过控制接口读取它。
 	ring = logbuf.New(ringCapacity)
 
-	// logFilePath 为空表示文件日志不可用（目录不可写、无法定位用户数据目录等），
+	// logWriter 为空表示文件日志不可用（目录不可写、无法定位用户数据目录等），
 	// 此时程序只保留内存日志，其余功能不受影响。
-	logFilePath string
-
-	logFileSize int64
-	logFileMu   sync.Mutex
+	logWriter *logfile.Writer
 
 	logThreshold atomic.Value
 )
@@ -101,10 +94,7 @@ func initLog() {
 		return
 	}
 
-	logFilePath = filepath.Join(logDir, logFileName)
-	if fi, statErr := os.Stat(logFilePath); statErr == nil {
-		logFileSize = fi.Size()
-	}
+	logWriter = logfile.New(filepath.Join(logDir, apppaths.LogFileName), maxLogFileBytes)
 }
 
 // setLogLevel 应用配置中的日志级别；非法值回退为默认级别。
@@ -140,7 +130,7 @@ func logAt(level logLevel, skip int, format string, v ...any) {
 // writeLogFile 把一条日志追加到文件。任何失败都静默放弃：
 // 记录日志这件事本身不应该再产生错误，更不该让调用方处理。
 func writeLogFile(t time.Time, level logLevel, msg string, skip int) {
-	if logFilePath == "" {
+	if logWriter == nil {
 		return
 	}
 
@@ -164,24 +154,7 @@ func writeLogFile(t time.Time, level logLevel, msg string, skip int) {
 		msg,
 	)
 
-	logFileMu.Lock()
-	defer logFileMu.Unlock()
-
-	if logFileSize >= maxLogFileBytes {
-		// 轮转失败就继续往原文件追加：丢日志比文件超限严重得多。
-		if err := os.Rename(logFilePath, logFilePath+".1"); err == nil {
-			logFileSize = 0
-		}
-	}
-
-	f, err := os.OpenFile(logFilePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	if n, err := f.WriteString(text); err == nil {
-		logFileSize += int64(n)
-	}
+	_, _ = logWriter.Write([]byte(text))
 }
 
 func logTrace(format string, v ...any) { logAt(levelTrace, 3, format, v...) }
