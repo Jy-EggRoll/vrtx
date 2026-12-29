@@ -62,10 +62,12 @@ func Save(c *Config) error {
 	return SaveTo(path, c)
 }
 
-// SaveTo 原子写配置文件（临时文件加改名）。
+// SaveTo 原子写配置文件：同目录临时文件写入、同步、关闭后再改名替换。
+// 临时文件名随机生成，避免并发写入共用同一个中间文件。
 func SaveTo(path string, c *Config) error {
 	c.Sanitize()
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(c, "", "  ")
@@ -73,19 +75,35 @@ func SaveTo(path string, c *Config) error {
 		return err
 	}
 	data = append(data, '\n')
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0644); err != nil {
+
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
-}
-
-// Exists 报告默认配置路径上的文件是否存在。
-func Exists() bool {
-	path, err := Path()
-	if err != nil {
-		return false
+	tmpName := tmp.Name()
+	removeTemp := func() { _ = os.Remove(tmpName) }
+	if err := tmp.Chmod(0644); err != nil {
+		_ = tmp.Close()
+		removeTemp()
+		return err
 	}
-	_, err = os.Stat(path)
-	return err == nil
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		removeTemp()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		removeTemp()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		removeTemp()
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		removeTemp()
+		return fmt.Errorf("替换配置文件：%w", err)
+	}
+	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"vrtx/internal/apppaths"
 	"vrtx/internal/fileutil"
 )
 
@@ -45,7 +46,7 @@ func getBookmarkPaths() []string {
 // 并发粒度是"每个浏览器文件"而非"每条书签"，避免 goroutine 过多。
 // 返回生成的 .url 总数。
 func extractBookmarks(outputDir string) int {
-	bookmarkDir := filepath.Join(outputDir, "Bookmarks")
+	bookmarkDir := filepath.Join(outputDir, apppaths.BookmarksDirName)
 	os.MkdirAll(bookmarkDir, 0755)
 
 	var paths []string

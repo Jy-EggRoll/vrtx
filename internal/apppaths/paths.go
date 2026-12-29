@@ -20,9 +20,26 @@ const (
 	// AppID 同时是 nsgo 的应用 id 与运行时目录名。
 	AppID = "dev.eggroll.vrtx"
 
+	// 日志文件名。核心与桥接程序共用 LogDir，各自写自己的文件。
+	LogFileName       = "vrtx.log"
+	BridgeLogFileName = "bridge.log"
+
+	// 搜索输出子目录，由核心提取、监控与清理共同引用。
+	BookmarksDirName = "Bookmarks"
+	ShortcutsDirName = "Shortcuts"
+
+	// CoreMutexName 与 AutoStartTaskName 是对外契约，改名会让旧进程或旧计划任务失控。
+	CoreMutexName     = `Local\VRTX.Core`
+	AutoStartTaskName = "VRTX"
+
+	// 浏览器桥接的固定名称、扩展来源、管道前缀与快照目录。
+	BridgeExecutableName   = "vrtx-bridge.exe"
+	BridgeNativeHostName   = "com.vrtx.tabs"
+	BridgeNativeHostOrigin = "chrome-extension://jglipgbkeebjnhbngdckjffmfmcpaggd/"
+	BridgePipeNamePrefix   = "vrtx-tabs-"
+	BridgeSnapshotDirName  = "browser-tabs"
+
 	logDirName         = "Logs"
-	logFileName        = "vrtx.log"
-	ahkLogFileName     = "ahk.log"
 	nativeHostsDirName = "native-hosts"
 )
 
@@ -64,24 +81,6 @@ func LogDir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, logDirName), nil
-}
-
-// LogFilePath 返回 vrtx.log 的完整路径。
-func LogFilePath() (string, error) {
-	dir, err := LogDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, logFileName), nil
-}
-
-// AhkLogPath 返回 ahk.log 的完整路径。
-func AhkLogPath() (string, error) {
-	dir, err := LogDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, ahkLogFileName), nil
 }
 
 // NativeHostManifestPath 返回浏览器桥接 Native Messaging 清单路径。

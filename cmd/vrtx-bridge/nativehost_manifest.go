@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	nativeHostName          = "com.vrtx.tabs"
-	nativeHostAllowedOrigin = "chrome-extension://jglipgbkeebjnhbngdckjffmfmcpaggd/"
+	nativeHostName          = apppaths.BridgeNativeHostName
+	nativeHostAllowedOrigin = apppaths.BridgeNativeHostOrigin
 )
 
 var nativeHostRegistryPaths = []string{

@@ -10,10 +10,12 @@ import (
 	"os/exec"
 	"runtime/debug"
 	"strconv"
+	"sync"
 
 	"golang.org/x/sys/windows"
 
 	"vrtx/internal/appinfo"
+	"vrtx/internal/apppaths"
 	"vrtx/internal/config"
 	"vrtx/internal/control"
 	"vrtx/internal/coresvc"
@@ -121,10 +123,13 @@ func runCore() {
 		defer tr.Stop()
 	}
 
+	var background sync.WaitGroup
+	background.Add(1)
 	go func() {
+		defer background.Done()
 		defer recoverLog("后台监控")
 		repairAutoStartTask()
-		runFullExtract(outputDir)
+		withOutputLock(func() { runFullExtract(outputDir) })
 		logDebug("首次提取完成，进入监控模式（输出目录：%s）", outputDir)
 
 		if current().AHK {
@@ -144,19 +149,26 @@ func runCore() {
 		restart = true
 	}
 
-	cancel()
-	logInfo("VRTX 开始退出，PID %d", os.Getpid())
-	if restart {
-		launchNewCoreProcess()
-	} else if err := clearSearchOutput(outputDir); err != nil {
-		logWarn("退出时清理搜索输出失败：%v", err)
-	}
-	logInfo("VRTX 已退出，PID %d", os.Getpid())
+	// 先关闭控制接口，避免退出清理期间又收到新的重建请求。
+	srv.Shutdown()
+	finishCore(
+		cancel,
+		background.Wait,
+		restart,
+		launchNewCoreProcess,
+		func() error {
+			var err error
+			withOutputLock(func() { err = clearSearchOutput(outputDir) })
+			return err
+		},
+		logInfo,
+		logWarn,
+	)
 }
 
 // acquireCoreInstance 用当前会话的命名互斥量保证只运行一个核心进程。
 func acquireCoreInstance() (release func(), already bool, err error) {
-	name, err := windows.UTF16PtrFromString(`Local\VRTX.Core`)
+	name, err := windows.UTF16PtrFromString(apppaths.CoreMutexName)
 	if err != nil {
 		return nil, false, err
 	}
@@ -192,37 +204,35 @@ func waitForRestartParent() {
 // launchSettingsProcess 启动同一可执行文件的设置界面进程；已运行的界面进程
 // 会通过 nsgo 单实例交接收到新的页面参数。
 func launchSettingsProcess(opts launch.Options) {
-	exe, err := os.Executable()
-	if err != nil {
-		logWarn("定位程序路径失败：%v", err)
-		return
-	}
-	cmd := exec.Command(exe, opts.Args()...)
-	hideWindow(cmd)
-	if err := cmd.Start(); err != nil {
+	if err := startSelfProcess(opts.Args(), nil); err != nil {
 		logWarn("启动设置界面失败：%v", err)
-		return
-	}
-	if err := cmd.Process.Release(); err != nil {
-		logWarn("释放设置界面进程失败：%v", err)
 	}
 }
 
 // launchNewCoreProcess 在重启时拉起新的核心进程；新进程会先等待当前进程退出。
 func launchNewCoreProcess() {
+	waitPID := restartWaitEnv + "=" + strconv.Itoa(os.Getpid())
+	if err := startSelfProcess([]string{"--core"}, []string{waitPID}); err != nil {
+		logWarn("重启核心进程失败：%v", err)
+	}
+}
+
+// startSelfProcess 拉起当前可执行文件的子进程并释放句柄，不等待其退出。
+func startSelfProcess(args, extraEnv []string) error {
 	exe, err := os.Executable()
 	if err != nil {
-		logWarn("定位程序路径失败，无法重启：%v", err)
-		return
+		return fmt.Errorf("定位程序路径失败：%w", err)
 	}
-	cmd := exec.Command(exe, "--core")
-	cmd.Env = append(os.Environ(), restartWaitEnv+"="+strconv.Itoa(os.Getpid()))
-	hideWindow(cmd)
+	cmd := exec.Command(exe, args...)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
+	launch.HideWindow(cmd)
 	if err := cmd.Start(); err != nil {
-		logWarn("重启核心进程失败：%v", err)
-		return
+		return err
 	}
 	if err := cmd.Process.Release(); err != nil {
-		logWarn("释放新核心进程失败：%v", err)
+		return fmt.Errorf("释放子进程失败：%w", err)
 	}
+	return nil
 }

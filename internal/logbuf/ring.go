@@ -34,9 +34,6 @@ func New(size int) *Ring {
 	return &Ring{buf: make([]Entry, 0, size), size: size}
 }
 
-// Capacity 返回缓冲容量。
-func (r *Ring) Capacity() int { return r.size }
-
 // Append 写入一条日志并返回带序号的条目。
 func (r *Ring) Append(level Level, t time.Time, msg string) Entry {
 	r.mu.Lock()
@@ -48,22 +45,6 @@ func (r *Ring) Append(level Level, t time.Time, msg string) Entry {
 		r.buf = r.buf[len(r.buf)-r.size:]
 	}
 	return e
-}
-
-// Snapshot 返回当前缓冲的副本，按写入顺序排列。
-func (r *Ring) Snapshot() []Entry {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make([]Entry, len(r.buf))
-	copy(out, r.buf)
-	return out
-}
-
-// LastSeq 返回最新一条日志的序号，空缓冲为 0。
-func (r *Ring) LastSeq() uint64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.next
 }
 
 // After 返回序号大于 after 的条目。after 之前已有条目被丢弃时 reset 为 true，

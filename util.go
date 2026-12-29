@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"sync"
 )
 
@@ -20,9 +19,4 @@ func runConcurrent(tasks ...func()) {
 		}(t)
 	}
 	wg.Wait()
-}
-
-// psSingleQuote 将字符串安全地包进 PowerShell 单引号字面量（" 转义内部单引号）
-func psSingleQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }

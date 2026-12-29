@@ -44,12 +44,8 @@ func TestAfterZeroReturnsSnapshot(t *testing.T) {
 	appendN(r, 3)
 
 	entries, reset, last := r.After(0)
-	if reset || last != 3 || len(entries) != 2 || entries[0].Seq != 2 {
+	if reset || last != 3 || len(entries) != 2 || entries[0].Seq != 2 || entries[1].Seq != 3 {
 		t.Fatalf("After(0) = %+v reset=%v last=%d", entries, reset, last)
-	}
-	snapshot := r.Snapshot()
-	if len(snapshot) != len(entries) || snapshot[1].Seq != entries[1].Seq {
-		t.Fatalf("snapshot = %+v, After(0) = %+v", snapshot, entries)
 	}
 }
 

@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"vrtx/internal/apppaths"
@@ -93,7 +95,87 @@ func TestSaveRoundTripAndClamp(t *testing.T) {
 	if loaded.IntervalSeconds != MaxIntervalSeconds || loaded.Watch {
 		t.Fatalf("loaded = %+v", loaded)
 	}
-	if !Exists() {
-		t.Fatal("saved config not found")
+	path, err := Path()
+	if err != nil {
+		t.Fatalf("Path: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("saved config not found: %v", err)
+	}
+}
+
+func TestSaveToLeavesNoTemporaryFile(t *testing.T) {
+	dir := isolateDir(t)
+	path := filepath.Join(dir, FileName)
+	if err := SaveTo(path, Default()); err != nil {
+		t.Fatalf("SaveTo: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".tmp") {
+			t.Fatalf("leftover temporary file: %s", entry.Name())
+		}
+	}
+}
+
+func TestSaveToConcurrentWritesStayValid(t *testing.T) {
+	dir := isolateDir(t)
+	path := filepath.Join(dir, FileName)
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Add(1)
+		go func(interval int) {
+			defer wg.Done()
+			cfg := Default()
+			cfg.IntervalSeconds = interval%MaxIntervalSeconds + 1
+			if err := SaveTo(path, cfg); err != nil {
+				t.Errorf("SaveTo(%d): %v", interval, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	loaded, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if loaded.IntervalSeconds < MinIntervalSeconds || loaded.IntervalSeconds > MaxIntervalSeconds {
+		t.Fatalf("concurrent save produced invalid config: %+v", loaded)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".tmp") {
+			t.Fatalf("leftover temporary file: %s", entry.Name())
+		}
+	}
+}
+
+func TestSaveToFailureKeepsExistingConfigAndCleansUp(t *testing.T) {
+	dir := isolateDir(t)
+	path := filepath.Join(dir, FileName)
+	if err := SaveTo(path, Default()); err != nil {
+		t.Fatalf("SaveTo: %v", err)
+	}
+	// 目标父路径被一个普通文件占用，MkdirAll 必然失败。
+	blocked := filepath.Join(dir, "blocked")
+	if err := os.WriteFile(blocked, []byte("x"), 0644); err != nil {
+		t.Fatalf("write blocker: %v", err)
+	}
+	next := Default()
+	next.Watch = false
+	if err := SaveTo(filepath.Join(blocked, FileName), next); err == nil {
+		t.Fatal("SaveTo unexpectedly succeeded under a file parent")
+	}
+	loaded, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if !loaded.Watch {
+		t.Fatal("failed save changed the existing config")
 	}
 }

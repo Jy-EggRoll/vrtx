@@ -3,6 +3,8 @@
 package coresvc
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"sync"
 
 	"vrtx/internal/config"
@@ -29,6 +31,9 @@ type Service struct {
 	cfg       config.Config
 	autoStart bool
 	deps      Deps
+	epoch     string
+
+	rebuild *rebuildFlight
 
 	quitOnce    sync.Once
 	restartOnce sync.Once
@@ -43,9 +48,19 @@ func New(d Deps) *Service {
 		cfg:       d.Config,
 		autoStart: d.AutoStart,
 		deps:      d,
+		epoch:     newEpoch(),
 		quit:      make(chan struct{}),
 		restart:   make(chan struct{}),
 	}
+}
+
+// newEpoch 生成核心实例标识，进程重启后值随之变化。
+func newEpoch() string {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(raw[:])
 }
 
 // State 返回当前配置与开机自启状态。
@@ -58,7 +73,7 @@ func (s *Service) State() control.State {
 // Logs 返回日志快照或增量。
 func (s *Service) Logs(after uint64) control.Logs {
 	entries, reset, last := s.deps.Ring.After(after)
-	return control.Logs{Entries: entries, LastSeq: last, Reset: reset}
+	return control.Logs{Entries: entries, LastSeq: last, Reset: reset, Epoch: s.epoch}
 }
 
 // ApplyConfig 保存并应用配置；写盘失败时配置仍在本次运行生效，并通过 warning 返回。
@@ -95,8 +110,34 @@ func (s *Service) SetAutoStart(on bool) (control.State, error) {
 	return state, nil
 }
 
-// Rebuild 清理并重建搜索输出。
-func (s *Service) Rebuild() error { return s.deps.Rebuild() }
+// rebuildFlight 是一次正在执行的重建；并发请求等待 done 后读取同一个结果。
+type rebuildFlight struct {
+	done chan struct{}
+	err  error
+}
+
+// Rebuild 清理并重建搜索输出。并发请求复用同一次执行，避免重复写入同一输出目录。
+func (s *Service) Rebuild() error {
+	s.mu.Lock()
+	if flight := s.rebuild; flight != nil {
+		s.mu.Unlock()
+		<-flight.done
+		return flight.err
+	}
+	flight := &rebuildFlight{done: make(chan struct{})}
+	s.rebuild = flight
+	s.mu.Unlock()
+
+	flight.err = s.deps.Rebuild()
+
+	s.mu.Lock()
+	if s.rebuild == flight {
+		s.rebuild = nil
+	}
+	s.mu.Unlock()
+	close(flight.done)
+	return flight.err
+}
 
 // RegisterBridge 重新注册浏览器桥接。
 func (s *Service) RegisterBridge() error {

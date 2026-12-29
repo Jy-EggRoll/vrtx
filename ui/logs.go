@@ -10,6 +10,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 
+	"vrtx/internal/control"
 	"vrtx/internal/logbuf"
 )
 
@@ -25,8 +26,9 @@ const (
 )
 
 const (
-	logPollInterval = 400 * time.Millisecond
-	logListLimit    = 1000
+	logPollInterval   = 400 * time.Millisecond
+	logRequestTimeout = 2 * time.Second
+	logListLimit      = 1000
 )
 
 // syncLogActivity 只在日志页实际可见时拉取更新；重新显示时先同步完整快照，
@@ -45,63 +47,99 @@ func (s *state) syncLogActivity(app *core.Scope) {
 	}
 	if active {
 		s.reloadLogs()
-		if s.backend != nil {
-			s.scheduleLogPoll()
-		}
+		return
 	}
+	// 离开日志页后忽略仍在途中的响应，并让下次进入重新拉取快照。
+	s.logGeneration++
 }
 
 // scheduleLogPoll 安排下一次增量拉取；离开日志页或窗口不可见后不再续订。
 func (s *state) scheduleLogPoll() {
+	if s.logPollPending {
+		return
+	}
+	s.logPollPending = true
 	s.app.AfterFunc(logPollInterval, func() {
+		s.logPollPending = false
 		if !s.logActive.Load() || s.backend == nil {
 			return
 		}
 		s.pollLogs()
-		if s.logActive.Load() {
-			s.scheduleLogPoll()
-		}
 	})
 }
 
 // reloadLogs 拉取核心日志的完整快照并替换界面列表。
 func (s *state) reloadLogs() {
 	if s.backend == nil {
+		s.logGeneration++
 		s.logs.Set(nil)
 		s.logLastSeq = 0
+		s.logEpoch = ""
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	batch, err := s.backend.Logs(ctx, 0)
-	if err != nil {
-		s.markDisconnected(err)
-		return
-	}
-	s.disconnected = false
-	s.logs.Set(newestFirst(batch.Entries))
-	s.logLastSeq = batch.LastSeq
+	s.fetchLogs(0, true, func() {
+		if s.logActive.Load() {
+			s.scheduleLogPoll()
+		}
+	})
 }
 
-// pollLogs 只拉取上次序号之后的日志；核心缓冲已丢弃跨度内的旧条目时用快照替换。
+// pollLogs 只拉取上次序号之后的日志；核心缓冲已丢弃旧条目或更换实例时重置。
 func (s *state) pollLogs() {
-	if s.backend == nil {
+	s.fetchLogs(s.logLastSeq, false, func() {
+		if s.logActive.Load() {
+			s.scheduleLogPoll()
+		}
+	})
+}
+
+// fetchLogs 在后台请求日志，结果通过 app.Post 回到界面线程。generation 用于
+// 丢弃被新快照或页面切换取代的旧响应。
+func (s *state) fetchLogs(after uint64, full bool, done func()) {
+	b := s.backend
+	if b == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	batch, err := s.backend.Logs(ctx, s.logLastSeq)
-	if err != nil {
-		s.markDisconnected(err)
-		return
+	s.logGeneration++
+	generation := s.logGeneration
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), logRequestTimeout)
+		defer cancel()
+		batch, err := b.Logs(ctx, after)
+		s.app.Post(func() {
+			if generation != s.logGeneration || b != s.backend {
+				return
+			}
+			if err != nil {
+				s.markDisconnected(err)
+			} else {
+				s.disconnected = false
+				s.applyLogBatch(batch, full || after == 0)
+			}
+			if done != nil {
+				done()
+			}
+		})
+	}()
+}
+
+// applyLogBatch 把一次日志响应合入本地列表。核心实例标识变化或序号回退时
+// 视为新实例，整体替换并重置序号，避免新旧日志混排与列表 Key 重复。
+func (s *state) applyLogBatch(batch control.Logs, snapshot bool) {
+	epochChanged := batch.Epoch != "" && s.logEpoch != "" && batch.Epoch != s.logEpoch
+	regressed := batch.LastSeq < s.logLastSeq
+	if batch.Epoch != "" {
+		s.logEpoch = batch.Epoch
 	}
-	s.disconnected = false
-	if batch.Reset {
+	if snapshot || batch.Reset || epochChanged || regressed {
 		s.logs.Set(newestFirst(batch.Entries))
-	} else if len(batch.Entries) > 0 {
-		s.logs.Set(appendLogEntries(s.logs.Get(), batch.Entries, logListLimit))
+		s.logLastSeq = batch.LastSeq
+		return
 	}
-	s.logLastSeq = batch.LastSeq
+	if len(batch.Entries) > 0 {
+		s.logs.Set(appendLogEntries(s.logs.Get(), batch.Entries, logListLimit))
+		s.logLastSeq = batch.LastSeq
+	}
 }
 
 func (s *state) markDisconnected(err error) {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -222,3 +223,71 @@ func TestQuitAndRestartSignalsAreIdempotent(t *testing.T) {
 }
 
 var _ control.Backend = (*Service)(nil)
+
+func TestLogsCarryCoreEpoch(t *testing.T) {
+	first := newService(&testDeps{})
+	second := newService(&testDeps{})
+	firstEpoch := first.Logs(0).Epoch
+	if firstEpoch == "" {
+		t.Fatal("core epoch is empty")
+	}
+	if got := first.Logs(0).Epoch; got != firstEpoch {
+		t.Fatalf("epoch changed within one service: %q -> %q", firstEpoch, got)
+	}
+	if second.Logs(0).Epoch == firstEpoch {
+		t.Fatal("two core instances share the same epoch")
+	}
+}
+
+func TestRebuildSingleFlight(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 4)
+	var calls int32
+	deps := (&testDeps{}).deps()
+	deps.Rebuild = func() error {
+		if atomic.AddInt32(&calls, 1) == 1 {
+			close(started)
+		}
+		<-release
+		return errors.New("重建失败")
+	}
+	svc := New(deps)
+
+	run := func() { done <- svc.Rebuild() }
+	go run()
+	<-started
+	for range 3 {
+		go run()
+	}
+	// 给并发调用进入单飞等待的时间，释放后所有请求应共享同一次执行。
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	for range 4 {
+		if err := <-done; err == nil || err.Error() != "重建失败" {
+			t.Fatalf("concurrent rebuild result = %v", err)
+		}
+	}
+	if got := atomic.LoadInt32(&calls); got != 1 {
+		t.Fatalf("rebuild executions = %d, want 1", got)
+	}
+}
+
+func TestRebuildRunsAgainAfterPreviousFlight(t *testing.T) {
+	calls := 0
+	d := &testDeps{}
+	deps := d.deps()
+	deps.Rebuild = func() error {
+		calls++
+		return nil
+	}
+	svc := New(deps)
+	for range 2 {
+		if err := svc.Rebuild(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("sequential rebuilds = %d, want 2", calls)
+	}
+}

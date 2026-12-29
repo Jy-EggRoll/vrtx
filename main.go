@@ -38,7 +38,8 @@ func run(args []string, r runners) {
 	}
 }
 
-// getOutputDir 返回系统临时目录下的应用根目录，供搜索结果和桥接快照共用。
+// getOutputDir 返回系统临时目录下的应用根目录，搜索结果、核心发现文件与
+// 浏览器桥接快照（browser-tabs 子目录）都放在该目录下。
 func getOutputDir() string {
 	return apppaths.OutputDir()
 }

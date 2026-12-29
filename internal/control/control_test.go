@@ -3,11 +3,14 @@ package control
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,9 +50,26 @@ type fakeBackend struct {
 	quits          int
 	lastLogLevel   string
 	lastLogMsg     string
+
+	stateGate      <-chan struct{}
+	stateEntered   chan struct{}
+	rebuildGate    <-chan struct{}
+	rebuildEntered chan struct{}
 }
 
 func (f *fakeBackend) State() State {
+	f.mu.Lock()
+	gate, entered := f.stateGate, f.stateEntered
+	f.mu.Unlock()
+	if entered != nil {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+	}
+	if gate != nil {
+		<-gate
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.state
@@ -83,8 +103,20 @@ func (f *fakeBackend) SetAutoStart(on bool) (State, error) {
 
 func (f *fakeBackend) Rebuild() error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.rebuilds++
+	gate, entered := f.rebuildGate, f.rebuildEntered
+	f.mu.Unlock()
+	if entered != nil {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+	}
+	if gate != nil {
+		<-gate
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.rebuildErr
 }
 
@@ -377,5 +409,147 @@ func TestRemoteReconnectsAfterCoreRestart(t *testing.T) {
 	}
 	if st.AutoStart {
 		t.Fatalf("state did not come from new core: %+v", st)
+	}
+}
+
+func TestRemoteConcurrentRequestsDoNotSerialize(t *testing.T) {
+	isolateTemp(t)
+	gate := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	backend := &fakeBackend{
+		state:        State{Config: *config.Default()},
+		logs:         Logs{Entries: []logbuf.Entry{{Level: "info", Msg: "hello", Seq: 1}}, LastSeq: 1},
+		stateGate:    gate,
+		stateEntered: entered,
+	}
+	srv, err := NewServer(backend)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	srv.Start()
+	t.Cleanup(srv.Shutdown)
+	if err := WriteInfo(srv.Info(os.Getpid())); err != nil {
+		t.Fatalf("WriteInfo: %v", err)
+	}
+
+	remote := NewRemote()
+	stateDone := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := remote.State(ctx)
+		stateDone <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("state request did not reach the backend")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := remote.Logs(ctx, 0); err != nil {
+		t.Fatalf("logs blocked by in-flight state request: %v", err)
+	}
+	close(gate)
+	if err := <-stateDone; err != nil {
+		t.Fatalf("state: %v", err)
+	}
+}
+
+func TestRemoteTimeoutIsNotConnectionErrorAndRebuildNotRetried(t *testing.T) {
+	isolateTemp(t)
+	gate := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	backend := &fakeBackend{
+		state:          State{Config: *config.Default()},
+		rebuildGate:    gate,
+		rebuildEntered: entered,
+	}
+	srv, err := NewServer(backend)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	srv.Start()
+	t.Cleanup(srv.Shutdown)
+	if err := WriteInfo(srv.Info(os.Getpid())); err != nil {
+		t.Fatalf("WriteInfo: %v", err)
+	}
+	defer close(gate)
+
+	remote := NewRemote()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	err = remote.Rebuild(ctx)
+	if err == nil {
+		t.Fatal("timed out rebuild reported success")
+	}
+	if IsConnectionError(err) {
+		t.Fatalf("timeout classified as connection error: %v", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error does not wrap deadline exceeded: %v", err)
+	}
+	select {
+	case <-entered:
+	default:
+		t.Fatal("rebuild request did not reach the backend")
+	}
+	backend.mu.Lock()
+	rebuilds := backend.rebuilds
+	backend.mu.Unlock()
+	if rebuilds != 1 {
+		t.Fatalf("rebuild calls = %d, want 1 after timeout", rebuilds)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestRemoteRetriesConnectionErrorOnce(t *testing.T) {
+	isolateTemp(t)
+	if err := WriteInfo(Info{Port: 1, Token: strings.Repeat("a", 32), PID: os.Getpid()}); err != nil {
+		t.Fatalf("WriteInfo: %v", err)
+	}
+	body, err := json.Marshal(State{Config: *config.Default(), AutoStart: true})
+	if err != nil {
+		t.Fatalf("marshal state: %v", err)
+	}
+	var calls int32
+	client := &Client{
+		base:  "http://127.0.0.1:1",
+		token: strings.Repeat("a", 32),
+		http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			if atomic.AddInt32(&calls, 1) == 1 {
+				return nil, errors.New("dial failed")
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(bytes.NewReader(body)),
+			}, nil
+		})},
+	}
+	remote := NewRemote()
+	remote.newClient = func(Info) *Client { return client }
+
+	st, err := remote.State(testContext(t))
+	if err != nil {
+		t.Fatalf("state: %v", err)
+	}
+	if !st.AutoStart || atomic.LoadInt32(&calls) != 2 {
+		t.Fatalf("state = %+v, calls = %d, want retry exactly once", st, calls)
+	}
+}
+
+func TestRemoteMissingDiscoveryIsConnectionError(t *testing.T) {
+	isolateTemp(t)
+	_, err := NewRemote().State(testContext(t))
+	if err == nil {
+		t.Fatal("missing discovery file reported success")
+	}
+	if !IsConnectionError(err) || !errors.Is(err, ErrConnection) {
+		t.Fatalf("missing discovery error not classified as connection failure: %v", err)
 	}
 }

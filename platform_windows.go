@@ -8,6 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+
+	"vrtx/internal/apppaths"
+	"vrtx/internal/launch"
 )
 
 // runMaintenance 处理安装器在卸载前调用的 --cleanup-bridge 参数：注销浏览器
@@ -40,7 +43,7 @@ func bridgeExecutable() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("定位 VRTX 可执行文件失败：%w", err)
 	}
-	path := filepath.Join(filepath.Dir(filepath.Clean(executable)), "vrtx-bridge.exe")
+	path := filepath.Join(filepath.Dir(filepath.Clean(executable)), apppaths.BridgeExecutableName)
 	if _, err := os.Stat(path); err != nil {
 		return "", fmt.Errorf("缺少浏览器桥接程序 %s：%w", path, err)
 	}
@@ -53,7 +56,7 @@ func runBridgeCommand(command string) error {
 		return err
 	}
 	cmd := exec.Command(bridge, command)
-	hideWindow(cmd)
+	launch.HideWindow(cmd)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%s 失败：%w：%s", command, err, string(output))
 	}

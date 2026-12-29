@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+
+	"vrtx/internal/apppaths"
+	"vrtx/internal/launch"
 )
 
-const taskName = "VRTX"
+const taskName = apppaths.AutoStartTaskName
 
 type autostartState int
 
@@ -22,7 +25,7 @@ const (
 // 管理；NSGo 只接管应用运行期间的生命周期。
 func detectAutoStart() autostartState {
 	cmd := exec.Command("schtasks", "/query", "/TN", taskName)
-	hideWindow(cmd)
+	launch.HideWindow(cmd)
 	if cmd.Run() == nil {
 		return autostartOn
 	}
@@ -53,7 +56,7 @@ func enableAutoStart() error {
 	if err != nil {
 		return fmt.Errorf("定位自身可执行文件失败：%w", err)
 	}
-	script := `
+	script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 $exe = $env:VRTX_TASK_EXE
 $user = "$env:USERDOMAIN\$env:USERNAME"
@@ -62,11 +65,11 @@ $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $trigger.Delay = 'PT10S'
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
-Register-ScheduledTask -TaskName 'VRTX' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-`
+Register-ScheduledTask -TaskName '%s' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+`, apppaths.AutoStartTaskName)
 	cmd := powershell(script)
 	cmd.Env = append(os.Environ(), "VRTX_TASK_EXE="+exe)
-	hideWindow(cmd)
+	launch.HideWindow(cmd)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("创建自启动任务失败：%w：%s", err, string(output))
 	}
@@ -75,7 +78,7 @@ Register-ScheduledTask -TaskName 'VRTX' -Action $action -Trigger $trigger -Princ
 
 func disableAutoStart() error {
 	cmd := exec.Command("schtasks", "/delete", "/TN", taskName, "/F")
-	hideWindow(cmd)
+	launch.HideWindow(cmd)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("删除自启动任务失败：%w：%s", err, string(output))
 	}

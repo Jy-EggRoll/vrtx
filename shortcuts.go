@@ -10,14 +10,16 @@ import (
 	"sort"
 	"strings"
 
+	"vrtx/internal/apppaths"
 	"vrtx/internal/fileutil"
+	"vrtx/internal/launch"
 )
 
 // powershell 封装 PowerShell 调用，固定 -NoProfile -NonInteractive -ExecutionPolicy Bypass 参数
 // 以避免用户配置文件干扰、交互弹框和执行策略限制
 func powershell(script string) *exec.Cmd {
 	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", script)
-	hideWindow(cmd)
+	launch.HideWindow(cmd)
 	return cmd
 }
 
@@ -51,7 +53,7 @@ func powershellOut(script string, env ...string) (string, error) {
 //
 // 开始菜单先执行，Windows Apps 后执行（检查是否已存在），其他任务可并行
 func extractShortcuts(outputDir string, software, system, drives, recent, office bool) {
-	shortcutDir := filepath.Join(outputDir, "Shortcuts")
+	shortcutDir := filepath.Join(outputDir, apppaths.ShortcutsDirName)
 	os.MkdirAll(shortcutDir, 0755)
 
 	// 先执行开始菜单提取（基础的）

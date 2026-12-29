@@ -27,7 +27,11 @@ const (
 	pageSettings = launch.PageSettings
 	pageLogs     = launch.PageLogs
 
-	connectTimeout = 3 * time.Second
+	// coreReadyTimeout 是启动时等待核心就绪的总时长；stateRequestTimeout 是
+	// 普通状态请求的上限。重建等长操作由界面单独给出更长的 ctx。
+	coreReadyTimeout    = 8 * time.Second
+	stateRequestTimeout = 2 * time.Second
+	probeTimeout        = time.Second
 
 	// 核心退出后设置界面应随之关闭；连续几次检查都失败才判定核心已退出，
 	// 给核心重启留出重新写入发现文件的时间。
@@ -89,15 +93,16 @@ func run(app *core.Scope, connect func() (backend, error), opts launch.Options) 
 	// 默认 ShutdownOnLastWindowClose：关闭设置窗口即结束界面进程。
 	app.SetShutdownMode(core.ShutdownOnLastWindowClose)
 	s := newState(app, *cfg, opts)
+	s.connect = connect
 	if cfgErr != nil {
 		s.status.Set("配置读取失败，已使用默认值：" + cfgErr.Error())
 	}
 
 	if b, err := connect(); err != nil {
-		s.status.Set("未连接核心进程，配置修改仍会保存到配置文件，但不能立即生效：" + err.Error())
+		s.status.Set("未连接核心进程，配置会保存到本地文件；再次操作时会尝试重新连接：" + err.Error())
 	} else {
 		s.backend = b
-		ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), stateRequestTimeout)
 		st, err := b.State(ctx)
 		cancel()
 		if err != nil {
@@ -121,29 +126,59 @@ func run(app *core.Scope, connect func() (backend, error), opts launch.Options) 
 		s.handleLaunch(app, data)
 	})
 	if s.backend != nil {
-		s.watchCoreLiveness()
+		s.startCoreLiveness()
 	}
 }
 
-// watchCoreLiveness 在核心退出后关闭设置界面；托盘“退出”会结束整个 VRTX，
-// 而“重启”期间新核心会重新写入发现文件，连接成功后检查计数归零。
+// startCoreLiveness 启动核心存活检查；重连成功后再次调用也不会重复启动。
+func (s *state) startCoreLiveness() {
+	if s.livenessActive || s.backend == nil {
+		return
+	}
+	s.livenessActive = true
+	s.watchCoreLiveness()
+}
+
+// watchCoreLiveness 在后台探测核心，结果回到界面线程更新状态。托盘“退出”
+// 会结束整个 VRTX，而“重启”期间新核心会重新写入发现文件，连接成功后
+// 检查计数归零。探测本身不占界面线程。
 func (s *state) watchCoreLiveness() {
 	s.app.AfterFunc(coreLivenessInterval, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		_, err := s.backend.State(ctx)
-		cancel()
-		if err == nil {
-			s.coreMisses = 0
-		} else {
-			s.coreMisses++
-			if s.coreMisses >= coreLivenessMisses {
-				s.status.Set("核心进程已退出，正在关闭设置界面")
-				s.app.Quit()
-				return
-			}
+		if s.backend == nil {
+			s.livenessActive = false
+			return
+		}
+		b := s.backend
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			_, err := b.State(ctx)
+			s.app.Post(func() { s.handleLiveness(b, err) })
+		}()
+	})
+}
+
+func (s *state) handleLiveness(b backend, err error) {
+	if b != s.backend {
+		if s.backend == nil {
+			s.livenessActive = false
+			return
 		}
 		s.watchCoreLiveness()
-	})
+		return
+	}
+	if err == nil {
+		s.coreMisses = 0
+	} else {
+		s.coreMisses++
+		if s.coreMisses >= coreLivenessMisses {
+			s.livenessActive = false
+			s.status.Set("核心进程已退出，正在关闭设置界面")
+			s.app.Quit()
+			return
+		}
+	}
+	s.watchCoreLiveness()
 }
 
 // onAppQuit 在界面退出时若已有待安装的更新，先请核心退出，避免安装器关闭
@@ -157,6 +192,7 @@ func (s *state) onAppQuit() {
 type state struct {
 	app     *core.Scope
 	backend backend
+	connect func() (backend, error)
 
 	initialLaunch      launch.Options
 	initialPayloadSeen bool
@@ -168,8 +204,11 @@ type state struct {
 	autoStart *core.Signal[bool]
 	config    *core.Signal[config.Config]
 
-	logActive  atomic.Bool
-	logLastSeq uint64
+	logActive      atomic.Bool
+	logLastSeq     uint64
+	logEpoch       string
+	logGeneration  uint64
+	logPollPending bool
 
 	cleanupOpen  *core.Signal[bool]
 	extensionDir string
@@ -178,8 +217,9 @@ type state struct {
 	updateNotice   *core.Signal[string]
 	installPending atomic.Bool
 
-	coreMisses   int
-	disconnected bool
+	coreMisses     int
+	livenessActive bool
+	disconnected   bool
 }
 
 func newState(app *core.Scope, cfg config.Config, opts launch.Options) *state {
@@ -241,10 +281,42 @@ func (s *state) editConfig(change func(*config.Config)) {
 	s.config.Set(next)
 }
 
+// ensureBackend 在核心未连接时尝试重新连接。只在用户操作时调用，不做常驻轮询。
+func (s *state) ensureBackend() bool {
+	if s.backend != nil {
+		return true
+	}
+	if s.connect == nil {
+		s.status.Set("未连接核心进程")
+		return false
+	}
+	b, err := s.connect()
+	if err != nil {
+		s.status.Set("未连接核心进程，配置会保存到本地文件；再次操作时会尝试重新连接：" + err.Error())
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), stateRequestTimeout)
+	st, err := b.State(ctx)
+	cancel()
+	if err != nil {
+		s.status.Set("连接核心进程失败：" + err.Error())
+		return false
+	}
+	s.backend = b
+	// 重连只同步自启动状态，保留用户尚未保存的配置草稿。
+	s.autoStart.Set(st.AutoStart)
+	s.startCoreLiveness()
+	s.status.Set("已重新连接核心进程")
+	if s.page.Get() == pageLogs && s.logActive.Load() {
+		s.reloadLogs()
+	}
+	return true
+}
+
 func (s *state) saveConfig() {
 	next := s.config.Get()
 	next.Sanitize()
-	if s.backend == nil {
+	if !s.ensureBackend() {
 		s.saveOffline(next)
 		return
 	}
@@ -252,8 +324,14 @@ func (s *state) saveConfig() {
 	defer cancel()
 	result, err := s.backend.ApplyConfig(ctx, next)
 	if err != nil {
-		// 连接失败时与离线状态一样写入本地配置文件，核心下次启动会读取它。
-		s.saveOffline(next)
+		if control.IsConnectionError(err) {
+			// 连接中断时与离线状态一样写入本地配置文件，核心下次启动会读取它。
+			s.backend = nil
+			s.saveOffline(next)
+			return
+		}
+		// 核心已经收到请求并拒绝时不能回退本地写盘，否则会掩盖真实错误。
+		s.status.Set("保存设置失败：" + err.Error())
 		return
 	}
 	s.config.Set(result.State.Config)
@@ -271,23 +349,33 @@ func (s *state) saveOffline(next config.Config) {
 		return
 	}
 	s.config.Set(next)
-	s.status.Set("配置已保存，但核心进程未连接，重启核心后生效")
+	s.status.Set("配置已保存到本地文件，但核心进程未连接，连接后生效")
+}
+
+// reportOperationError 区分连接中断与核心业务错误，前者清空连接以便下次重连。
+func (s *state) reportOperationError(action string, err error) {
+	if control.IsConnectionError(err) {
+		s.backend = nil
+		s.status.Set("与核心进程的连接已断开，请重试：" + err.Error())
+		return
+	}
+	s.status.Set(action + "，请查看日志")
 }
 
 func (s *state) toggleAutoStart() {
-	if s.backend == nil {
-		s.status.Set("未连接核心进程，无法更新开机自启动")
+	if !s.ensureBackend() {
 		return
 	}
 	next := !s.autoStart.Get()
 	s.status.Set("正在更新开机自启动设置…")
+	b := s.backend
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		st, err := s.backend.SetAutoStart(ctx, next)
+		st, err := b.SetAutoStart(ctx, next)
 		s.app.Post(func() {
 			if err != nil {
-				s.status.Set("更新开机自启动失败，请查看日志")
+				s.reportOperationError("更新开机自启动失败", err)
 				return
 			}
 			s.autoStart.Set(st.AutoStart)
@@ -301,18 +389,18 @@ func (s *state) toggleAutoStart() {
 }
 
 func (s *state) rebuild() {
-	if s.backend == nil {
-		s.status.Set("未连接核心进程，无法清理并重建")
+	if !s.ensureBackend() {
 		return
 	}
 	s.status.Set("正在清理并重建…")
+	b := s.backend
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
-		err := s.backend.Rebuild(ctx)
+		err := b.Rebuild(ctx)
 		s.app.Post(func() {
 			if err != nil {
-				s.status.Set("清理并重建失败，请查看日志")
+				s.reportOperationError("清理并重建失败", err)
 				return
 			}
 			s.status.Set("清理并重建完成")
@@ -321,18 +409,18 @@ func (s *state) rebuild() {
 }
 
 func (s *state) removeBrowserBridge() {
-	if s.backend == nil {
-		s.status.Set("未连接核心进程，无法移除浏览器桥接注册")
+	if !s.ensureBackend() {
 		return
 	}
 	s.status.Set("正在移除浏览器桥接注册…")
+	b := s.backend
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		err := s.backend.RemoveBridge(ctx)
+		err := b.RemoveBridge(ctx)
 		s.app.Post(func() {
 			if err != nil {
-				s.status.Set("移除浏览器桥接注册失败，请查看日志")
+				s.reportOperationError("移除浏览器桥接注册失败", err)
 				return
 			}
 			s.status.Set("已移除浏览器桥接注册；请在 edge://extensions 或 chrome://extensions 中移除 VRTX Browser Tabs")
@@ -341,18 +429,18 @@ func (s *state) removeBrowserBridge() {
 }
 
 func (s *state) reconnectBrowserBridge() {
-	if s.backend == nil {
-		s.status.Set("未连接核心进程，无法注册浏览器桥接")
+	if !s.ensureBackend() {
 		return
 	}
 	s.status.Set("正在注册浏览器桥接…")
+	b := s.backend
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		err := s.backend.RegisterBridge(ctx)
+		err := b.RegisterBridge(ctx)
 		s.app.Post(func() {
 			if err != nil {
-				s.status.Set("注册浏览器桥接失败，请查看日志")
+				s.reportOperationError("注册浏览器桥接失败", err)
 				return
 			}
 			s.status.Set("已注册浏览器桥接；请在 Edge 的扩展页重新加载 VRTX Browser Tabs")
@@ -365,22 +453,24 @@ func (s *state) logCore(level logbuf.Level, format string, args ...any) {
 	if s.backend == nil {
 		return
 	}
+	b := s.backend
 	message := fmt.Sprintf(format, args...)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = s.backend.Log(ctx, string(level), message)
+		_ = b.Log(ctx, string(level), message)
 	}()
 }
 
 // quitCoreForUpdate 在安装更新前请核心退出，释放可执行文件。
 func (s *state) quitCoreForUpdate(timeout time.Duration) {
-	if s.backend == nil {
+	b := s.backend
+	if b == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	_ = s.backend.Quit(ctx)
+	_ = b.Quit(ctx)
 }
 
 // connectBackend 优先连接已运行的核心；没有核心时拉起一个再重试。
@@ -391,7 +481,7 @@ func connectBackend() (backend, error) {
 	if err := launchCore(); err != nil {
 		return nil, fmt.Errorf("启动核心进程：%w", err)
 	}
-	deadline := time.Now().Add(connectTimeout)
+	deadline := time.Now().Add(coreReadyTimeout)
 	for time.Now().Before(deadline) {
 		if c := probeCore(); c != nil {
 			return c, nil
@@ -401,9 +491,10 @@ func connectBackend() (backend, error) {
 	return nil, errors.New("核心进程未在预期时间内就绪")
 }
 
+// probeCore 用一次 State 请求确认核心已就绪，并直接返回可复用的客户端。
 func probeCore() backend {
 	remote := control.NewRemote()
-	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
 	if _, err := remote.State(ctx); err != nil {
 		return nil
@@ -417,7 +508,7 @@ func launchCore() error {
 		return err
 	}
 	cmd := exec.Command(exe, "--core")
-	hideWindow(cmd)
+	launch.HideWindow(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

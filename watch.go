@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"vrtx/internal/apppaths"
 )
 
 // watchState 汇集监控循环的可变内部状态。
@@ -28,15 +30,6 @@ func newWatchState(cfg *Config) *watchState {
 	st.ticker = time.NewTicker(st.interval)
 	st.resetBaselines(cfg)
 	return st
-}
-
-func anyShortcutSrc(e ExtractConfig) bool {
-	return e.Software || e.Recent || e.Office
-}
-
-func shortcutFlagsChanged(a, b ExtractConfig) bool {
-	return a.Software != b.Software || a.System != b.System || a.Drives != b.Drives ||
-		a.Recent != b.Recent || a.Office != b.Office
 }
 
 // resetBaselines 按当前配置登记各监控源的 mtime / 盘符基线；
@@ -87,8 +80,10 @@ func syncConfig(st *watchState) {
 	if e.Bookmarks != st.prev.Bookmarks {
 		if e.Bookmarks {
 			logInfo("书签提取已启用，正在重建...")
-			rebuildSubdir(getOutputDir(), "Bookmarks")
-			extractBookmarks(getOutputDir())
+			withOutputLock(func() {
+				rebuildSubdir(getOutputDir(), apppaths.BookmarksDirName)
+				extractBookmarks(getOutputDir())
+			})
 		} else {
 			logInfo("书签提取已停用（已有输出保留）")
 		}
@@ -102,8 +97,10 @@ func syncConfig(st *watchState) {
 		on := e.Software || e.System || e.Drives || e.Recent || e.Office
 		if on {
 			logInfo("快捷方式提取配置已变更，正在重建...")
-			rebuildSubdir(getOutputDir(), "Shortcuts")
-			extractShortcuts(getOutputDir(), e.Software, e.System, e.Drives, e.Recent, e.Office)
+			withOutputLock(func() {
+				rebuildSubdir(getOutputDir(), apppaths.ShortcutsDirName)
+				extractShortcuts(getOutputDir(), e.Software, e.System, e.Drives, e.Recent, e.Office)
+			})
 		} else {
 			logInfo("快捷方式提取已停用（已有输出保留）")
 		}
@@ -127,7 +124,7 @@ func rebuildSubdir(outDir, name string) {
 
 // clearSearchOutput 只清理可重新生成的搜索输出，保留同一临时根目录下的桥接会话。
 func clearSearchOutput(outDir string) error {
-	for _, name := range []string{"Bookmarks", "Shortcuts"} {
+	for _, name := range []string{apppaths.BookmarksDirName, apppaths.ShortcutsDirName} {
 		if err := os.RemoveAll(filepath.Join(outDir, name)); err != nil {
 			return err
 		}
@@ -173,8 +170,11 @@ func startWatch(ctx context.Context) {
 				}
 				if len(changedFiles) > 0 {
 					logDebug("书签文件已变更：%s", strings.Join(changedFiles, "、"))
-					rebuildSubdir(getOutputDir(), "Bookmarks")
-					n := extractBookmarks(getOutputDir())
+					var n int
+					withOutputLock(func() {
+						rebuildSubdir(getOutputDir(), apppaths.BookmarksDirName)
+						n = extractBookmarks(getOutputDir())
+					})
 					logDebug("书签重建完成：共 %d 个 .url", n)
 				}
 			}
@@ -211,8 +211,10 @@ func startWatch(ctx context.Context) {
 						logDebug("盘符变化：新增 %s，移除 %s",
 							driveDisplay(addedDrives), driveDisplay(removedDrives))
 					}
-					rebuildSubdir(getOutputDir(), "Shortcuts")
-					extractShortcuts(getOutputDir(), e.Software, e.System, e.Drives, e.Recent, e.Office)
+					withOutputLock(func() {
+						rebuildSubdir(getOutputDir(), apppaths.ShortcutsDirName)
+						extractShortcuts(getOutputDir(), e.Software, e.System, e.Drives, e.Recent, e.Office)
+					})
 					logDebug("快捷方式重建完成")
 				}
 			}
@@ -222,40 +224,6 @@ func startWatch(ctx context.Context) {
 			return
 		}
 	}
-}
-
-// diffDrives 求盘符列表的新增与移除差集。
-// 盘符顺序本身稳定（C 永远在 D 前），无需排序即可得到确定性结果。
-func diffDrives(oldDrives, newDrives []string) (added, removed []string) {
-	oldSet := make(map[string]struct{}, len(oldDrives))
-	for _, d := range oldDrives {
-		oldSet[d] = struct{}{}
-	}
-	newSet := make(map[string]struct{}, len(newDrives))
-	for _, d := range newDrives {
-		if _, ok := oldSet[d]; !ok {
-			added = append(added, d)
-		}
-		newSet[d] = struct{}{}
-	}
-	for _, d := range oldDrives {
-		if _, ok := newSet[d]; !ok {
-			removed = append(removed, d)
-		}
-	}
-	return added, removed
-}
-
-// driveDisplay 将盘符字母列表格式化为可读文本（如 "E:\"、"无"）
-func driveDisplay(drives []string) string {
-	if len(drives) == 0 {
-		return "无"
-	}
-	out := make([]string, len(drives))
-	for i, d := range drives {
-		out[i] = d + `:\`
-	}
-	return strings.Join(out, "、")
 }
 
 // runFullExtract 按当前配置执行全部启用的提取任务。
@@ -273,6 +241,14 @@ func runFullExtract(dir string) {
 
 // cleanAndRebuild 清空搜索输出并按当前配置立即重建。
 func cleanAndRebuild() error {
+	var rebuildErr error
+	withOutputLock(func() {
+		rebuildErr = cleanAndRebuildLocked()
+	})
+	return rebuildErr
+}
+
+func cleanAndRebuildLocked() error {
 	dir := getOutputDir()
 	logInfo("正在清理搜索输出：%s", dir)
 	if err := clearSearchOutput(dir); err != nil {
