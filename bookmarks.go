@@ -60,7 +60,6 @@ func extractBookmarks(outputDir string) int {
 	counts := make([]int, len(paths))
 	var tasks []func()
 	for i, p := range paths {
-		i, p := i, p
 		tasks = append(tasks, func() { counts[i] = processBookmarkFile(p, bookmarkDir) })
 	}
 	runConcurrent(tasks...)

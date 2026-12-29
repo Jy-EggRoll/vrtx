@@ -4,6 +4,7 @@ package launch
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -36,17 +37,12 @@ type Options struct {
 // Parse 按参数选择进程角色。维护参数优先级最高，保持卸载程序的原语义；
 // 只识别精确的参数名，避免把 --cleanup-bridge-all 之类当成维护参数。
 func Parse(args []string) (Mode, Options) {
-	for _, arg := range args {
-		if arg == maintenanceArg {
-			return ModeMaintenance, Options{}
-		}
+	if slices.Contains(args, maintenanceArg) {
+		return ModeMaintenance, Options{}
 	}
 	mode := ModeCore
-	for _, arg := range args {
-		if arg == settingsArg {
-			mode = ModeSettings
-			break
-		}
+	if slices.Contains(args, settingsArg) {
+		mode = ModeSettings
 	}
 	return mode, OptionsFromArgs(args)
 }

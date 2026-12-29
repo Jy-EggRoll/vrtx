@@ -32,7 +32,7 @@ func rootView(cx *core.Scope, app *core.Scope, state *state) core.Node {
 			if desktop.ShowsMaterial(cx) {
 				return core.Style{Background: core.Transparent}
 			}
-			return core.Style{Background: ui.ColorsOf(cx).Background()}
+			return core.Style{Background: core.ColorBackground}
 		},
 		Children: []core.Node{
 			core.View{
@@ -55,21 +55,19 @@ func rootView(cx *core.Scope, app *core.Scope, state *state) core.Node {
 					core.Text{
 						TestID:      "status",
 						ContentFunc: state.status.Get,
-						Style:       core.Style{FlexGrow: 1, FontSize: 12},
-						StyleFunc:   ui.Colored(ui.ColorsOf(cx).Muted),
+						Style:       core.Style{FlexGrow: 1, FontSize: 12, Color: core.ColorTextMuted},
 					},
 					core.Text{
 						TestID:      "version",
 						ContentFunc: func() string { return "v" + appinfo.ResolvedVersion() },
-						Style:       core.Style{FontSize: 11},
-						StyleFunc:   ui.Colored(ui.ColorsOf(cx).Faint),
+						Style:       core.Style{FontSize: 11, Color: ui.ColorFaint},
 					},
 				},
 			},
 			core.Show{
 				When: func() bool { return state.page.Get() == pageLogs },
-				Then: func(cx *core.Scope) core.Node { return logsPage(cx, app, state) },
-				Else: func(cx *core.Scope) core.Node { return settingsPage(cx, app, state) },
+				Then: func(*core.Scope) core.Node { return logsPage(app, state) },
+				Else: func(*core.Scope) core.Node { return settingsPage(app, state) },
 			},
 			ui.AlertDialog{
 				Open: state.cleanupOpen.Get,
@@ -111,8 +109,7 @@ func navButton(_ *core.Scope, state *state, target, label string) core.Node {
 	}
 }
 
-func settingsPage(cx *core.Scope, app *core.Scope, state *state) core.Node {
-	colors := ui.ColorsOf(cx)
+func settingsPage(app *core.Scope, state *state) core.Node {
 	return ui.ScrollView{
 		Style:        core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
 		ContentStyle: core.Style{Padding: core.Edges{Top: 2, Right: 4, Bottom: 24, Left: 4}, Gap: 18},
@@ -269,9 +266,8 @@ func settingsPage(cx *core.Scope, app *core.Scope, state *state) core.Node {
 				},
 			},
 			core.Text{
-				Content:   "配置保存在用户配置目录。配置文件中的手工修改需要重启后生效。",
-				Style:     core.Style{FontSize: 11.5},
-				StyleFunc: ui.Colored(colors.Muted),
+				Content: "配置保存在用户配置目录。配置文件中的手工修改需要重启后生效。",
+				Style:   core.Style{FontSize: 11.5, Color: core.ColorTextMuted},
 			},
 		},
 	}
@@ -297,8 +293,7 @@ func configSwitchRow(
 	}
 }
 
-func logsPage(cx *core.Scope, app *core.Scope, state *state) core.Node {
-	colors := ui.ColorsOf(cx)
+func logsPage(app *core.Scope, state *state) core.Node {
 	return core.View{
 		TestID: "logs-page",
 		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Gap: 10},
@@ -307,9 +302,8 @@ func logsPage(cx *core.Scope, app *core.Scope, state *state) core.Node {
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
 				Children: []core.Node{
 					core.Text{
-						Content:   "实时运行日志",
-						Style:     core.Style{FlexGrow: 1, FontSize: 15, FontWeight: ui.Semibold},
-						StyleFunc: ui.Colored(colors.Text),
+						Content: "实时运行日志",
+						Style:   core.Style{FlexGrow: 1, FontSize: 15, FontWeight: ui.Semibold, Color: core.ColorText},
 					},
 					ui.Button{
 						Text:    "复制日志",
@@ -352,10 +346,7 @@ func logsPage(cx *core.Scope, app *core.Scope, state *state) core.Node {
 			},
 			core.View{
 				Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0),
-					CornerRadius: ui.RadiusCard, Overflow: core.Hidden},
-				StyleFunc: func() core.Style {
-					return core.Style{Background: ui.Alpha(ui.ColorsOf(cx).Text(), 0.045)}
-				},
+					CornerRadius: ui.RadiusCard, Overflow: core.Hidden, Background: ui.Alpha(core.ColorText, 0.045)},
 				Children: []core.Node{ui.List{
 					Count:         func() int { return len(state.logs.Get()) },
 					Key:           func(index int) any { return state.logs.Get()[index].Seq },
@@ -363,9 +354,8 @@ func logsPage(cx *core.Scope, app *core.Scope, state *state) core.Node {
 					Gap:           2,
 					Label:         "VRTX 实时日志",
 					Empty: core.Text{
-						Content:   "当前还没有日志",
-						Style:     core.Style{FontSize: 13},
-						StyleFunc: ui.Colored(colors.Muted),
+						Content: "当前还没有日志",
+						Style:   core.Style{FontSize: 13, Color: core.ColorTextMuted},
 					},
 					RowLabel: func(index int) string {
 						entries := state.logs.Get()
@@ -387,7 +377,7 @@ func logsPage(cx *core.Scope, app *core.Scope, state *state) core.Node {
 							Leading: core.View{
 								Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4},
 								StyleFunc: func() core.Style {
-									return core.Style{Background: logLevelColor(cx, entry().Level)}
+									return core.Style{Background: logLevelColor(entry().Level)}
 								},
 							},
 							TitleFunc: func() string {
@@ -404,23 +394,21 @@ func logsPage(cx *core.Scope, app *core.Scope, state *state) core.Node {
 				ContentFunc: func() string {
 					return "显示最近 " + strconv.Itoa(len(state.logs.Get())) + " 条，完整历史保存在日志目录。"
 				},
-				Style:     core.Style{FontSize: 11.5},
-				StyleFunc: ui.Colored(colors.Muted),
+				Style: core.Style{FontSize: 11.5, Color: core.ColorTextMuted},
 			},
 		},
 	}
 }
 
-func logLevelColor(cx *core.Scope, level logbuf.Level) core.Color {
-	colors := ui.ColorsOf(cx)
+func logLevelColor(level logbuf.Level) core.Color {
 	switch level {
 	case levelWarn:
-		return colors.Warn()
+		return core.ColorWarning
 	case levelError, levelFatal:
-		return colors.Danger()
+		return core.ColorDanger
 	case levelInfo:
-		return colors.Info()
+		return ui.ColorInfo
 	default:
-		return colors.Muted()
+		return core.ColorTextMuted
 	}
 }

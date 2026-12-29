@@ -3,15 +3,15 @@
   "ManifestPath": "vrtx.manifest",
   "FixedFileInfo": {
     "FileVersion": {
-      "Major": 1,
-      "Minor": 0,
-      "Patch": 0,
+      "Major": 26,
+      "Minor": 1229,
+      "Patch": 1,
       "Build": 0
     },
     "ProductVersion": {
-      "Major": 1,
-      "Minor": 0,
-      "Patch": 0,
+      "Major": 26,
+      "Minor": 1229,
+      "Patch": 1,
       "Build": 0
     }
   },

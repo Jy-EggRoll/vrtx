@@ -6,7 +6,7 @@ import (
 )
 
 func appendN(r *Ring, n int) {
-	for i := 0; i < n; i++ {
+	for i := range n {
 		r.Append("info", time.Unix(int64(i), 0), "msg")
 	}
 }
