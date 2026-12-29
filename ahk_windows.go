@@ -56,6 +56,18 @@ func launchAHK() error {
 	args := fmt.Sprintf(`"%s" %d`, script, os.Getpid())
 	workDir := filepath.Dir(script)
 
+	overrides := ahkEnvironment(apppaths.OutputDir(), "")
+	if logDir, err := apppaths.LogDir(); err != nil {
+		logWarn("无法确定 AutoHotkey 日志目录，脚本将使用默认回退：%v", err)
+	} else {
+		overrides = ahkEnvironment(apppaths.OutputDir(), logDir)
+	}
+	restoreEnv, err := applyEnvironment(overrides)
+	if err != nil {
+		return fmt.Errorf("设置 AutoHotkey 环境变量失败：%w", err)
+	}
+	defer restoreEnv()
+
 	verbPtr, _ := windows.UTF16PtrFromString("runas")
 	interpPtr, _ := windows.UTF16PtrFromString(interp)
 	argsPtr, _ := windows.UTF16PtrFromString(args)

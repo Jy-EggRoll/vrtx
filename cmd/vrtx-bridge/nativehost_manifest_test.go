@@ -52,10 +52,10 @@ func TestValidateNativeHostManifestRejectsWrongExecutableAndOrigin(t *testing.T)
 	}
 }
 
-func TestNativeHostManifestPathStaysUnderLocalVRTX(t *testing.T) {
+func TestNativeHostManifestPathUsesAppID(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "Local")
 	path := nativeHostManifestPath(root)
-	want := filepath.Join(root, "VRTX", "native-hosts", "com.vrtx.tabs.json")
+	want := filepath.Join(root, "dev.eggroll.vrtx", "native-hosts", "com.vrtx.tabs.json")
 	if path != want {
 		t.Fatalf("清单路径错误: %q", path)
 	}

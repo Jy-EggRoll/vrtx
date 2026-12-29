@@ -65,7 +65,7 @@ func TestUniquePathAddsSuffixWithinLengthLimit(t *testing.T) {
 }
 
 func TestLimitedFileNameHonorsWindowsLimits(t *testing.T) {
-	dir := `C:\Users\测试用户\AppData\Local\Temp\VRTX\Bookmarks`
+	dir := `C:\Users\测试用户\AppData\Local\Temp\dev.eggroll.vrtx\Bookmarks`
 	got, err := limitedFileName(dir, strings.Repeat("😀", 200), "_12", ".url")
 	if err != nil {
 		t.Fatalf("生成文件名失败：%v", err)

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"vrtx/internal/apppaths"
 )
 
 const (
@@ -25,7 +27,7 @@ func snapshotRoot() (string, error) {
 	if tempDir == "" {
 		return "", errors.New("系统临时目录不可用")
 	}
-	return filepath.Join(tempDir, "VRTX", "browser-tabs"), nil
+	return filepath.Join(apppaths.TempDirIn(tempDir), "browser-tabs"), nil
 }
 
 func webOrigin(value string) (string, bool) {

@@ -3,8 +3,9 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strings"
+
+	"vrtx/internal/apppaths"
 )
 
 const (
@@ -26,7 +27,7 @@ type nativeHostManifest struct {
 }
 
 func nativeHostManifestPath(localAppData string) string {
-	return filepath.Join(localAppData, "VRTX", "native-hosts", nativeHostName+".json")
+	return apppaths.NativeHostManifestPath(localAppData, nativeHostName+".json")
 }
 
 func newNativeHostManifest(executablePath string) nativeHostManifest {

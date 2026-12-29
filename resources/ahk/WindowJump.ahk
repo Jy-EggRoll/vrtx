@@ -19,7 +19,11 @@ WindowJumpPinyinPartialMatch := true
 WindowJumpShortcutLabel := "[软件]"
 WindowJumpBookmarkLabel := "[书签]"
 WindowJumpBrowserTabLabel := "[标签页]"
-VRTX_BASE := A_Temp "\VRTX"
+; 运行时目录优先取核心传入的环境变量，缺失时回退到应用 id 路径
+VRTX_APP_ID := "dev.eggroll.vrtx"
+VRTX_BASE := EnvGet("VRTX_TEMP_DIR")
+if (VRTX_BASE = "")
+    VRTX_BASE := A_Temp "\" VRTX_APP_ID
 WindowJumpPrevActiveHwnd := 0
 
 ; 图标缓存放在文件级而不是函数 static：EditBox 的 Change 回调是一个闭包，它需要把缓存引用交给搜索函数，而“闭包对外层函数的 static 取引用”这一组合官方文档没有正面描述（Functions.htm 只说嵌套函数可以引用外层的局部与 static 变量），提升为全局后各处按名引用，不再依赖解释器对这一组合的处理方式。
@@ -27,11 +31,14 @@ iconCache := Map()
 shortcutCache := Map()
 tabIconCache := Map()
 
-; AHK 侧的异常日志与 Go 侧的 vrtx.log 放在同一目录，便于对照时间线；用独立文件名是因为两个进程各自持有句柄，写同一个文件会互相干扰。目录从环境变量读取：AHK 只有 A_AppData，它指向 Roaming，没有对应的 LOCALAPPDATA 内建变量，而 Go 侧的 os.UserCacheDir() 使用的正是后者。环境变量缺失时回退到临时目录，避免把日志写到当前盘根目录。
-VRTX_LOG_DIR := EnvGet("LOCALAPPDATA")
-if (VRTX_LOG_DIR = "")
-    VRTX_LOG_DIR := A_Temp
-VRTX_LOG_DIR .= "\VRTX"
+; AHK 侧的异常日志与 Go 侧的 vrtx.log 放在同一目录，便于对照时间线；用独立文件名是因为两个进程各自持有句柄，写同一个文件会互相干扰。优先使用核心通过 VRTX_LOG_DIR 传入的目录，缺失时按 LOCALAPPDATA 拼接应用 id 路径回退。
+VRTX_LOG_DIR := EnvGet("VRTX_LOG_DIR")
+if (VRTX_LOG_DIR = "") {
+    VRTX_LOG_DIR := EnvGet("LOCALAPPDATA")
+    if (VRTX_LOG_DIR = "")
+        VRTX_LOG_DIR := A_Temp
+    VRTX_LOG_DIR .= "\" VRTX_APP_ID "\Logs"
+}
 WindowJumpLogFile := VRTX_LOG_DIR "\ahk.log"
 BrowserTabsDir := VRTX_BASE "\browser-tabs"
 if !DirExist(VRTX_LOG_DIR)

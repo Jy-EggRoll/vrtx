@@ -1,5 +1,5 @@
-// Package apppaths 定位配置、日志、资源与搜索输出目录；核心进程和设置界面
-// 共用同一套路径，避免分开运行后写到不同位置。
+// Package apppaths 定位配置、日志、本地数据、资源与搜索输出目录；核心进程、
+// 设置界面与浏览器桥接共用同一套路径规则。
 package apppaths
 
 import (
@@ -8,20 +8,25 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/nsgo-dev/nsgo/core"
 )
 
 const (
 	// ConfigDirEnv 覆盖配置目录，供测试隔离真实用户目录。
 	ConfigDirEnv = "VRTX_CONFIG_DIR"
+	// TempDirEnv 与 LogDirEnv 传给 AutoHotkey 脚本，覆盖其默认路径。
+	TempDirEnv = "VRTX_TEMP_DIR"
+	LogDirEnv  = "VRTX_LOG_DIR"
 
-	appName     = "VRTX"
-	logFileName = "vrtx.log"
+	// AppID 同时是 nsgo 的应用 id 与运行时目录名。
+	AppID = "dev.eggroll.vrtx"
+
+	logDirName         = "Logs"
+	logFileName        = "vrtx.log"
+	ahkLogFileName     = "ahk.log"
+	nativeHostsDirName = "native-hosts"
 )
 
-// ConfigDir 返回用户配置目录，Windows 上是 %APPDATA%\<应用 ID>；本地开发
-// 构建没有应用 ID 时沿用 nsgo 的 "default" 目录名。
+// ConfigDir 返回用户配置目录，Windows 上是 %APPDATA%\dev.eggroll.vrtx。
 func ConfigDir() (string, error) {
 	if dir := strings.TrimSpace(os.Getenv(ConfigDirEnv)); dir != "" {
 		return filepath.Clean(dir), nil
@@ -35,20 +40,30 @@ func ConfigDir() (string, error) {
 		}
 		return filepath.Dir(filepath.Clean(exe)), nil
 	}
-	return filepath.Join(base, appDirName(core.App().ID)), nil
+	return filepath.Join(base, AppID), nil
 }
 
-// LogDir 返回日志目录；拿不到用户缓存目录时退回可执行文件目录。
-func LogDir() (string, error) {
+// DataDir 返回本地持久数据根目录，Windows 上是 %LOCALAPPDATA%\dev.eggroll.vrtx；
+// 拿不到用户缓存目录时退回可执行文件目录下的同名目录。
+func DataDir() (string, error) {
 	base, err := os.UserCacheDir()
 	if err != nil || base == "" {
 		exe, exeErr := os.Executable()
 		if exeErr != nil {
-			return "", fmt.Errorf("定位日志目录：%w", errors.Join(err, exeErr))
+			return "", fmt.Errorf("定位本地数据目录：%w", errors.Join(err, exeErr))
 		}
 		base = filepath.Dir(filepath.Clean(exe))
 	}
-	return filepath.Join(base, appName), nil
+	return filepath.Join(base, AppID), nil
+}
+
+// LogDir 返回日志目录；该目录同时是 nsgo 崩溃报告（crashes）所在位置。
+func LogDir() (string, error) {
+	dir, err := DataDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, logDirName), nil
 }
 
 // LogFilePath 返回 vrtx.log 的完整路径。
@@ -60,9 +75,28 @@ func LogFilePath() (string, error) {
 	return filepath.Join(dir, logFileName), nil
 }
 
-// OutputDir 返回系统临时目录下的 VRTX 根目录，供搜索结果和桥接快照共用。
+// AhkLogPath 返回 ahk.log 的完整路径。
+func AhkLogPath() (string, error) {
+	dir, err := LogDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, ahkLogFileName), nil
+}
+
+// NativeHostManifestPath 返回浏览器桥接 Native Messaging 清单路径。
+func NativeHostManifestPath(localAppData, fileName string) string {
+	return filepath.Join(localAppData, AppID, nativeHostsDirName, fileName)
+}
+
+// TempDirIn 返回指定临时目录根下的应用临时目录。
+func TempDirIn(tempBase string) string {
+	return filepath.Join(tempBase, AppID)
+}
+
+// OutputDir 返回系统临时目录下的应用临时根目录，供搜索结果、发现文件与桥接快照共用。
 func OutputDir() string {
-	return filepath.Join(os.TempDir(), appName)
+	return TempDirIn(os.TempDir())
 }
 
 // ResourceDirectory 返回随包资源目录：安装后的 exe 同级目录优先，开发时
@@ -81,12 +115,4 @@ func ResourceDirectory(name string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("缺少随包资源目录 %s", name)
-}
-
-// appDirName 与 nsgo 的目录规则一致：空或非法 ID 使用 default。
-func appDirName(id string) string {
-	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\\x00") {
-		return "default"
-	}
-	return id
 }

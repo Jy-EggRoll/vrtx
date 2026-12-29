@@ -14,7 +14,7 @@ func TestSnapshotRootUsesTemporaryDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(os.TempDir(), "VRTX", "browser-tabs")
+	want := filepath.Join(os.TempDir(), "dev.eggroll.vrtx", "browser-tabs")
 	if root != want {
 		t.Fatalf("快照目录应为 %q，实际 %q", want, root)
 	}

@@ -8,7 +8,7 @@ VRTX 是面向 Windows 的常驻快速启动与窗口跳转工具。连按两次
 
 Everything 让文件检索变得几乎瞬时，但已经打开的窗口和浏览器收藏夹里的链接仍散落在各自的界面里；PowerToys Run、uTools 等启动器则往往需要整套框架或常驻服务，中文拼音与书签通常还要依赖额外插件或配置。
 
-VRTX 最早想做的，是给 Everything 补上一批能被索引的“弹药”：把 Chrome / Edge 书签和软件入口提取成普通的 `.url`、`.lnk` 文件，集中放到 `%TEMP%\VRTX`。Everything 只需照常按文件名检索，就能找到书签和软件。后来，窗口跳转、浏览器标签页和中文拼音搜索陆续补齐，VRTX 自身形成了完整的启动与跳转流程，但“入口即文件”仍然是最基本的设计：生成的文件可以被任何文件工具读取，VRTX 不把入口锁在自己的私有索引里。
+VRTX 最早想做的，是给 Everything 补上一批能被索引的“弹药”：把 Chrome / Edge 书签和软件入口提取成普通的 `.url`、`.lnk` 文件，集中放到 `%TEMP%\dev.eggroll.vrtx`。Everything 只需照常按文件名检索，就能找到书签和软件。后来，窗口跳转、浏览器标签页和中文拼音搜索陆续补齐，VRTX 自身形成了完整的启动与跳转流程，但“入口即文件”仍然是最基本的设计：生成的文件可以被任何文件工具读取，VRTX 不把入口锁在自己的私有索引里。
 
 ## 功能
 
@@ -45,7 +45,7 @@ irm https://github.com/Jy-EggRoll/vrtx/releases/latest/download/install.ps1 | ie
 | `--settings [--page=settings\|logs] [--check-updates]` | 设置界面进程：连接核心读写配置与日志，关闭窗口即退出 |
 | `--cleanup-bridge` | 卸载维护：注销浏览器原生消息宿主并删除开机自启动任务 |
 
-核心进程常驻托盘，左键打开设置页，右键菜单可以打开设置、查看日志、检查更新、切换开机自启动、重启或退出。核心已运行时再次运行 `VRTX.exe` 会打开设置界面。设置界面通过回环 HTTP 接口（随机端口与随机令牌，发现文件为 `%TEMP%\VRTX\core.json`）读取配置、切换自启动、清理重建、重新注册或移除浏览器桥接，并在日志页可见时按增量拉取运行日志。关闭设置窗口只结束界面进程，核心继续在托盘运行；界面里的操作会立即交给核心保存并应用。
+核心进程常驻托盘，左键打开设置页，右键菜单可以打开设置、查看日志、检查更新、切换开机自启动、重启或退出。核心已运行时再次运行 `VRTX.exe` 会打开设置界面。设置界面通过回环 HTTP 接口（随机端口与随机令牌，发现文件为 `%TEMP%\dev.eggroll.vrtx\core.json`）读取配置、切换自启动、清理重建、重新注册或移除浏览器桥接，并在日志页可见时按增量拉取运行日志。关闭设置窗口只结束界面进程，核心继续在托盘运行；界面里的操作会立即交给核心保存并应用。
 
 更新检查与安装由设置界面进程负责：打开设置界面时按 nsgo 的 24 小时间隔自动检查，关闭界面会中断进行中的检查或下载。关闭设置界面前若已有下载完成的更新，核心会随界面一起退出，由安装程序完成更新。
 
@@ -65,7 +65,7 @@ irm https://github.com/Jy-EggRoll/vrtx/releases/latest/download/install.ps1 | ie
 
 ### 浏览器标签页
 
-VRTX 启动时会自动注册 Native Messaging Host。需要标签页搜索时，在 Edge 的 `edge://extensions` 或 Chrome 的 `chrome://extensions` 开启开发者模式，加载 VRTX 目录中的 `browser-extension` 文件夹；设置页可以复制该目录路径。扩展文件更新后，需要在扩展管理页重新加载。
+VRTX 启动时会自动注册 Native Messaging Host，清单文件位于 `%LOCALAPPDATA%\dev.eggroll.vrtx\native-hosts\com.vrtx.tabs.json`。需要标签页搜索时，在 Edge 的 `edge://extensions` 或 Chrome 的 `chrome://extensions` 开启开发者模式，加载 VRTX 目录中的 `browser-extension` 文件夹；设置页可以复制该目录路径。扩展文件更新后，需要在扩展管理页重新加载。
 
 ## 配置
 
@@ -79,7 +79,7 @@ VRTX 启动时会自动注册 Native Messaging Host。需要标签页搜索时�
 | `log_level`        | `trace`、`debug`、`info`、`warn`、`error`，默认 `info`     |
 | `extract.*`        | 书签、软件、系统位置、盘符、最近文件与 Office 最近文件的开关 |
 
-运行日志位于 `%LOCALAPPDATA%\VRTX\vrtx.log`，AutoHotkey 异常日志为同目录的 `ahk.log`。提取生成的 `.url` 与 `.lnk` 文件位于 `%TEMP%\VRTX`。
+运行日志位于 `%LOCALAPPDATA%\dev.eggroll.vrtx\Logs\vrtx.log`，AutoHotkey 异常日志为同目录的 `ahk.log`。提取生成的 `.url` 与 `.lnk` 文件位于 `%TEMP%\dev.eggroll.vrtx`。旧版的 `%LOCALAPPDATA%\VRTX` 与 `%TEMP%\VRTX` 目录不再使用，也不会自动迁移；升级时请先卸载旧版再安装新版。
 
 ## 构建
 

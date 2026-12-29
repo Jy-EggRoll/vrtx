@@ -48,8 +48,8 @@ func parseLevel(s string) (logLevel, bool) {
 }
 
 const (
-	// logFileName 是落盘日志的文件名，位于 %LOCALAPPDATA%\VRTX 下。
-	// 不放 %TEMP%\VRTX：那个目录在程序退出后不保留日志，日志需要比进程活得久。
+	// logFileName 是落盘日志的文件名，位于 %LOCALAPPDATA%\dev.eggroll.vrtx\Logs 下。
+	// 不放临时目录：那个目录在程序退出后不保留日志，日志需要比进程活得久。
 	logFileName = "vrtx.log"
 
 	// maxLogFileBytes 是单份日志文件的大小上限，超过后轮转为 vrtx.log.1。

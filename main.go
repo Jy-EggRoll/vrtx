@@ -38,7 +38,7 @@ func run(args []string, r runners) {
 	}
 }
 
-// getOutputDir 返回系统临时目录下的 VRTX 根目录，供搜索结果和桥接快照共用。
+// getOutputDir 返回系统临时目录下的应用根目录，供搜索结果和桥接快照共用。
 func getOutputDir() string {
 	return apppaths.OutputDir()
 }

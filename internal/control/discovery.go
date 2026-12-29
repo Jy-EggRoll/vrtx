@@ -13,7 +13,7 @@ import (
 
 const discoveryFile = "core.json"
 
-// TempDir 返回 VRTX 在系统临时目录下的专用目录。
+// TempDir 返回应用在系统临时目录下的专用目录。
 func TempDir() string { return apppaths.OutputDir() }
 
 // InfoPath 返回核心发现文件路径。
