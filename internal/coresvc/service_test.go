@@ -161,7 +161,7 @@ func TestRebuildAndBridgeOperations(t *testing.T) {
 func TestLogsIncrementalAndReset(t *testing.T) {
 	d := &testDeps{ring: logbuf.New(2)}
 	svc := newService(d)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		d.ring.Append("info", time.Unix(int64(i), 0), "m")
 	}
 

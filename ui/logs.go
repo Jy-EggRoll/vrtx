@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -131,9 +132,9 @@ func appendLogEntries(current, added []logbuf.Entry, limit int) []logbuf.Entry {
 		cutoff = current[0].Seq
 	}
 	fresh := make([]logbuf.Entry, 0, len(added))
-	for i := len(added) - 1; i >= 0; i-- {
-		if added[i].Seq > cutoff {
-			fresh = append(fresh, added[i])
+	for _, a := range slices.Backward(added) {
+		if a.Seq > cutoff {
+			fresh = append(fresh, a)
 		}
 	}
 	if len(fresh) == 0 {
