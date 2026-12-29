@@ -10,13 +10,16 @@ func TestParseMode(t *testing.T) {
 		args []string
 		want Mode
 	}{
-		{nil, ModeCore},
+		{nil, ModeSettings},
+		{[]string{"--page=logs"}, ModeSettings},
 		{[]string{"--core"}, ModeCore},
 		{[]string{"--settings"}, ModeSettings},
 		{[]string{"--settings", "--page=logs", "--check-updates"}, ModeSettings},
+		{[]string{"--core", "--settings"}, ModeCore},
 		{[]string{"--cleanup-bridge"}, ModeMaintenance},
+		{[]string{"--core", "--cleanup-bridge"}, ModeMaintenance},
 		{[]string{"--settings", "--cleanup-bridge"}, ModeMaintenance},
-		{[]string{"--cleanup-bridge-all"}, ModeCore},
+		{[]string{"--cleanup-bridge-all"}, ModeSettings},
 	}
 	for _, tc := range cases {
 		if got, _ := Parse(tc.args); got != tc.want {

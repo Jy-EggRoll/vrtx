@@ -27,7 +27,7 @@ import (
 // restartWaitEnv 记录触发重启的旧核心 PID，新核心在获取单实例锁前等待它退出。
 const restartWaitEnv = "VRTX_RESTART_WAIT_PID"
 
-// runCore 是默认模式：不初始化 nsgo 窗口与渲染资源，只运行配置、提取、
+// runCore 是 --core 显式模式：不初始化 nsgo 窗口与渲染资源，只运行配置、提取、
 // 监控、控制接口和 Windows 原生托盘。
 func runCore() {
 	// 重启时先等旧核心退出，避免两个进程同时持有日志文件。
@@ -218,7 +218,7 @@ func launchSettingsProcess(opts launch.Options) {
 // launchNewCoreProcess 在重启时拉起新的核心进程；新进程会先等待当前进程退出。
 func launchNewCoreProcess() {
 	waitPID := restartWaitEnv + "=" + strconv.Itoa(os.Getpid())
-	if err := startSelfProcess([]string{"--core"}, []string{waitPID}); err != nil {
+	if err := startSelfProcess([]string{launch.CoreArg}, []string{waitPID}); err != nil {
 		logWarn("重启核心进程失败：%v", err)
 	}
 }

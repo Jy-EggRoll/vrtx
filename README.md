@@ -22,7 +22,7 @@ irm https://github.com/Jy-EggRoll/vrtx/releases/latest/download/install.ps1 | ie
 
 安装指定版本时，先设置 `$env:VRTX_VERSION = '<版本号>'`，再执行同一命令。也可以从 [GitHub Releases](https://github.com/Jy-EggRoll/vrtx/releases/latest) 下载 `vrtx-<版本>-windows-x64-setup.exe` 或 `vrtx-<版本>-windows-arm64-setup.exe`。安装版支持在设置页检查并安装经签名验证的更新。
 
-便携版从 [GitHub Releases](https://github.com/Jy-EggRoll/vrtx/releases/latest) 下载 `vrtx-windows-amd64.zip` 或 `vrtx-windows-arm64.zip`，解压到可写目录后运行 `VRTX.exe`；便携版不自动更新，设置页发现新版本时会打开下载页。ARM64 包中的 AutoHotkey 与拼音组件仍是 x64 版本，依赖 Windows 的 x64 转译层运行。
+便携版从 [GitHub Releases](https://github.com/Jy-EggRoll/vrtx/releases/latest) 下载 `vrtx-windows-amd64.zip` 或 `vrtx-windows-arm64.zip`，解压到可写目录后运行 `VRTX.exe`，默认打开设置界面并启动后台核心，关闭设置窗口不影响核心；开启开机自启后，登录时直接启动后台核心。便携版不自动更新，设置页发现新版本时会打开下载页。ARM64 包中的 AutoHotkey 与拼音组件仍是 x64 版本，依赖 Windows 的 x64 转译层运行。
 
 ## 使用
 

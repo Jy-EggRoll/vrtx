@@ -14,7 +14,7 @@ type runners struct {
 	maintenance func()
 }
 
-// main 按参数分派进程角色：默认运行核心进程，--settings 运行设置界面，
+// main 按参数分派进程角色：默认运行设置界面，--core 运行无界面核心进程，
 // --cleanup-bridge 处理卸载维护。同一可执行文件承担全部角色。
 func main() {
 	run(os.Args[1:], platformRunners())
@@ -27,13 +27,13 @@ func run(args []string, r runners) {
 		if r.maintenance != nil {
 			r.maintenance()
 		}
+	case launch.ModeCore:
+		if r.core != nil {
+			r.core()
+		}
 	case launch.ModeSettings:
 		if r.settings != nil {
 			r.settings(opts)
-		}
-	default:
-		if r.core != nil {
-			r.core()
 		}
 	}
 }

@@ -22,6 +22,9 @@ const (
 	PageSettings = "settings"
 	PageLogs     = "logs"
 
+	// CoreArg 是显式启动无界面核心的参数。
+	CoreArg = "--core"
+
 	maintenanceArg = "--cleanup-bridge"
 	settingsArg    = "--settings"
 	pagePrefix     = "--page="
@@ -34,17 +37,17 @@ type Options struct {
 	CheckUpdates bool   `json:"check"`
 }
 
-// Parse 按参数选择进程角色。维护参数优先级最高，保持卸载程序的原语义；
-// 只识别精确的参数名，避免把 --cleanup-bridge-all 之类当成维护参数。
+// Parse 按参数选择进程角色。默认进入设置界面；维护参数优先级最高，其次为
+// 显式 --core，再次为显式 --settings。只识别精确的参数名，避免把
+// --cleanup-bridge-all 之类当成维护参数。
 func Parse(args []string) (Mode, Options) {
 	if slices.Contains(args, maintenanceArg) {
 		return ModeMaintenance, Options{}
 	}
-	mode := ModeCore
-	if slices.Contains(args, settingsArg) {
-		mode = ModeSettings
+	if slices.Contains(args, CoreArg) {
+		return ModeCore, Options{}
 	}
-	return mode, OptionsFromArgs(args)
+	return ModeSettings, OptionsFromArgs(args)
 }
 
 // OptionsFromArgs 从启动参数提取页面与检查更新标记；未指定时显示设置页。

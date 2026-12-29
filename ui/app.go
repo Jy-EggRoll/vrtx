@@ -507,7 +507,7 @@ func launchCore() error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(exe, "--core")
+	cmd := exec.Command(exe, launch.CoreArg)
 	launch.HideWindow(cmd)
 	if err := cmd.Start(); err != nil {
 		return err

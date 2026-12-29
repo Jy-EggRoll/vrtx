@@ -39,7 +39,7 @@ func setAutoStart(on bool) error {
 	return disableAutoStart()
 }
 
-// repairAutoStartTask 在任务已存在时把它重写为指向当前可执行文件。
+// repairAutoStartTask 在任务已存在时按当前可执行文件重写，使其带上核心参数。
 func repairAutoStartTask() {
 	if detectAutoStart() != autostartOn {
 		return
@@ -56,18 +56,7 @@ func enableAutoStart() error {
 	if err != nil {
 		return fmt.Errorf("定位自身可执行文件失败：%w", err)
 	}
-	script := fmt.Sprintf(`
-$ErrorActionPreference = 'Stop'
-$exe = $env:VRTX_TASK_EXE
-$user = "$env:USERDOMAIN\$env:USERNAME"
-$action = New-ScheduledTaskAction -Execute $exe
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
-$trigger.Delay = 'PT10S'
-$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
-Register-ScheduledTask -TaskName '%s' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-`, apppaths.AutoStartTaskName)
-	cmd := powershell(script)
+	cmd := powershell(autoStartScript())
 	cmd.Env = append(os.Environ(), "VRTX_TASK_EXE="+exe)
 	launch.HideWindow(cmd)
 	if output, err := cmd.CombinedOutput(); err != nil {
